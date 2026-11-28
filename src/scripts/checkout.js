@@ -2,12 +2,12 @@ import { WC_CONFIG, wcPrice } from './config.js';
 import { getCart, personalizationFiles, saveCartToStorage, savePendingPayment } from './cart.js';
 
 // ==========================================
-// CHECKOUT — pedidos reales en WooCommerce
+// CHECKOUT — pedidos reales
 // ==========================================
-// Usa la Store API de WooCommerce a traves del Worker (PROXY_URL/store/…).
-// WooCommerce arma el carrito con los productos del carrito local y calcula
-// precios, stock, cupón y envío; despues crea el pedido. El navegador no
-// decide ningun precio: solo muestra lo que devuelve WooCommerce.
+// Usa el Worker (PROXY_URL/store/…), que imita la Store API de WooCommerce:
+// arma el carrito con los productos del carrito local y calcula precios,
+// stock y cupón desde la base; despues crea el pedido. El navegador no
+// decide ningun precio: solo muestra lo que devuelve el Worker.
 // ==========================================
 
 // Metodos de pago que sabemos mostrar. Mercado Pago "custom" (tarjeta dentro
@@ -22,7 +22,7 @@ const PAYMENT_METHODS = {
     },
     bacs: {
         label: 'Transferencia bancaria',
-        text: 'Te enviamos por mail los datos de la cuenta. Preparamos el pedido cuando se acredita el pago.',
+        text: 'Al confirmar te mostramos los datos de la cuenta. Preparamos el pedido cuando se acredita el pago.',
         button: 'Confirmar pedido'
     },
     cod: {
@@ -427,7 +427,7 @@ function buildCustomerNote() {
         .filter(item => item.size && item.size !== 'Única')
         .map(item => `- ${item.name}: medida ${item.size} ×${item.quantity}`);
     if (sizes.length) lines.push(`Medidas:\n${sizes.join('\n')}`);
-    // Tambien en la nota: asi el texto queda en WooCommerce y en los mails.
+    // Tambien en la nota: asi el texto queda en el pedido aunque se borren los archivos.
     const custom = localCart
         .filter(item => item.personalization)
         .map(item => `- ${item.name}${item.size && item.size !== 'Única' ? ` (${item.size})` : ''} ×${item.quantity}: ${item.personalization.text}${personalizationFiles(item.personalization).length ? ` [archivos: ${personalizationFiles(item.personalization).map(f => f.name).join(', ')}]` : ''}`);
@@ -533,15 +533,21 @@ function showSuccess(result, method, email, totals) {
 
     let instructions;
     let action = '';
+    let details = '';
     if (method === 'bacs') {
-        instructions = `Te enviamos un mail a ${email} con los datos de la cuenta para transferir ${total}. Cuando transfieras, mandanos el comprobante por WhatsApp y preparamos tu pedido apenas se acredite.`;
+        // Los datos de la cuenta los manda el Worker (secret BACS_INSTRUCTIONS).
+        const bank = ((result.payment_result || {}).payment_details || []).find(d => d.key === 'instructions');
+        instructions = `Transferí ${total} a esta cuenta y mandanos el comprobante por WhatsApp. Preparamos tu pedido apenas se acredite.`;
+        if (bank && bank.value) {
+            details = `<p class="text-left whitespace-pre-line bg-primary-50 rounded-2xl px-5 py-4 mb-6 text-sm text-black">${esc(bank.value)}</p>`;
+        }
         action = whatsappButton('Enviar comprobante por WhatsApp',
             `¡Hola! Hice el pedido #${number} en Lupa Ecoart por ${total}. Te mando el comprobante de la transferencia.`);
     } else if (method === 'cod') {
         instructions = 'Te vamos a escribir por WhatsApp para coordinar el pago y la entrega.';
         action = whatsappButton('Escribinos por WhatsApp', `¡Hola! Hice el pedido #${number} en Lupa Ecoart.`);
     } else {
-        instructions = `Te enviamos la confirmación a ${email}.`;
+        instructions = `Te vamos a escribir a ${email} o por WhatsApp para coordinar el envío.`;
     }
 
     $('checkout-grid').classList.add('hidden');
@@ -555,6 +561,7 @@ function showSuccess(result, method, email, totals) {
         <p class="text-neutral-600 mb-1">Total: <span class="font-semibold text-black">${esc(total)}</span></p>
         <p class="text-neutral-600 mb-6">${esc(PAYMENT_METHODS[method] ? PAYMENT_METHODS[method].label : '')}</p>
         <p class="text-neutral-700 mb-6">${esc(instructions)}</p>
+        ${details}
         ${action}
         <div><a href="./" class="inline-block text-primary-700 font-semibold underline">Volver a la tienda</a></div>`;
     box.classList.remove('hidden');

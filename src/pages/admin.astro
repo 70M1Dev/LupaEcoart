@@ -2,8 +2,8 @@
 // ==========================================
 // PANEL DE TIENDA — Lupa Ecoart
 // ==========================================
-// Pagina privada: la duena entra con su usuario de WordPress y una contrasena
-// de aplicacion. La logica sigue siendo public/js/admin.js (script clasico);
+// Pagina privada: la duena entra con su usuario y la clave de 24 letras del
+// panel (scripts/crear-usuario.mjs). La logica sigue en public/js/admin.js (script clasico);
 // admin-globals.js le deja la config en el scope global antes de arrancar.
 import BaseLayout from '../layouts/BaseLayout.astro';
 import '../styles/admin.css';
@@ -34,9 +34,9 @@ import '../styles/admin.css';
                     <input id="login-user" class="input" autocomplete="username" autocapitalize="none" spellcheck="false" required>
                 </div>
                 <div>
-                    <label for="login-pass" class="label">Contraseña de aplicación</label>
+                    <label for="login-pass" class="label">Clave</label>
                     <input id="login-pass" type="password" class="input" autocomplete="current-password" required>
-                    <p class="hint">Es la clave de 24 letras que se crea en WordPress, no la contraseña normal.</p>
+                    <p class="hint">Es la clave de 24 letras que te pasamos al crear tu usuario.</p>
                 </div>
                 <label class="flex items-center gap-2 text-sm text-neutral-700">
                     <input id="login-remember" type="checkbox" class="h-4 w-4 accent-primary-700">
@@ -256,6 +256,6 @@ import '../styles/admin.css';
     import '../scripts/admin-globals.js';
 
     const el = document.createElement('script');
-    el.src = '/js/admin.js?v=20260921';
+    el.src = '/js/admin.js?v=20261127';
     document.body.appendChild(el);
 </script>

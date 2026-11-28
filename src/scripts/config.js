@@ -2,15 +2,16 @@
 // CONFIGURACION — Lupa Ecoart
 // ==========================================
 // Este archivo ES PUBLICO (se compila en el bundle que se sirve al navegador).
-// NUNCA pongas aca las API keys de WooCommerce.
+// NUNCA pongas aca claves ni tokens.
 //
 // Arquitectura:
 //
 //   Navegador
 //      ├─ Frontend estatico  → GitHub Pages  (el build de Astro)
-//      └─ PROXY_URL          → Cloudflare Worker (worker.js)
-//                                  └─ agrega las API keys
-//                                     y le pega a WordPress + WooCommerce
+//      └─ PROXY_URL          → Cloudflare Worker (worker/index.js)
+//                                  └─ productos y pedidos en D1, fotos en KV
+//                                     (responde con el formato de WooCommerce,
+//                                     que era el backend anterior)
 //
 // El navegador nunca ve las credenciales: viven como secrets en Cloudflare.
 //

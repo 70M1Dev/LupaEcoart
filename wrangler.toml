@@ -1,39 +1,56 @@
 # ==========================================
-# Cloudflare Worker — Proxy de la WooCommerce API
+# Cloudflare Worker — backend de la tienda (D1 + KV, plan gratis)
 # ==========================================
+# Mantiene el nombre del Worker viejo (proxy de WooCommerce) para que la URL
+# https://lupaecoart-wc-proxy.upa-coart.workers.dev no cambie y el frontend
+# siga apuntando al mismo lugar.
 name = "lupaecoart-wc-proxy"
-main = "worker.js"
+main = "worker/index.js"
 compatibility_date = "2025-01-01"
-
-# Publica el Worker en https://lupaecoart-wc-proxy.<subdominio>.workers.dev
-# Alcanza para arrancar sin dominio propio.
 workers_dev = true
 
-# Archivos y textos de personalizacion de los pedidos (ver worker.js).
-# Creado con: wrangler kv namespace create CUSTOM_FILES
+# Productos, pedidos, cupones y usuarios del panel.
+# Creado con: npx wrangler d1 create lupaecoart
+[[d1_databases]]
+binding = "DB"
+database_name = "lupaecoart"
+database_id = "19c7c19d-ca20-40fa-ad20-06b18c196495"
+migrations_dir = "migrations"
+
+# Archivos y textos de personalizacion de los pedidos (ver worker/personalizations.js).
 [[kv_namespaces]]
 binding = "CUSTOM_FILES"
 id = "7589b3060c454262bf7a02db304eb640"
 
-# Cuando el dominio este en Cloudflare, descomenta esto para servir el proxy
-# en api.lupaecoart.com y despues actualiza PROXY_URL en js/config.js.
-# [[routes]]
-# pattern = "api.lupaecoart.com"
-# custom_domain = true
+# Fotos de los productos (ver worker/catalog.js).
+# Creado con: npx wrangler kv namespace create IMAGES
+[[kv_namespaces]]
+binding = "IMAGES"
+id = "e356bcdb2c164ba8b0242dd3b9989c42"
+
+# Cancela cada hora los pedidos de Mercado Pago que nunca se pagaron.
+[triggers]
+crons = ["17 * * * *"]
+
+[vars]
+SITE_URL = "https://lupaecoart.site"
+# Metodos de pago en el orden en que se ofrecen. Cada uno se muestra solo si
+# esta configurado: Mercado Pago con MP_ACCESS_TOKEN y transferencia con
+# BACS_INSTRUCTIONS. "cod" es "Coordinar por WhatsApp".
+PAYMENT_METHODS = "woo-mercado-pago-basic,bacs,cod"
 
 # ==========================================
 # SECRETS — NO van en este archivo
 # ==========================================
 # Se cargan encriptados en Cloudflare con:
 #
-#   wrangler secret put WC_BASE_URL        # https://tienda.lupaecoart.com  (sin barra final)
-#   wrangler secret put WC_CONSUMER_KEY    # ck_...
-#   wrangler secret put WC_CONSUMER_SECRET # cs_...
-#   wrangler secret put ALLOWED_ORIGINS    # https://70m1dev.github.io,https://lupaecoart.com
+#   npx wrangler secret put ALLOWED_ORIGINS    # https://lupaecoart.site,https://70m1dev.github.io
+#   npx wrangler secret put MP_ACCESS_TOKEN    # Access Token de produccion de Mercado Pago
+#   npx wrangler secret put BACS_INSTRUCTIONS  # datos de la cuenta para transferir (texto)
 #
 # Aviso de pedidos nuevos por WhatsApp (CallMeBot, opcional):
-#   wrangler secret put CALLMEBOT_PHONE    # 59894319604
-#   wrangler secret put CALLMEBOT_APIKEY   # la que manda CallMeBot al activar
+#   npx wrangler secret put CALLMEBOT_PHONE    # 59894319604
+#   npx wrangler secret put CALLMEBOT_APIKEY   # la que manda CallMeBot al activar
 #
 # ALLOWED_ORIGINS es la lista de dominios del frontend separados por coma.
 # Si queda vacia, el Worker responde a cualquier origen (util solo para probar).

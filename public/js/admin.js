@@ -1,9 +1,9 @@
 // ==========================================
 // PANEL DE TIENDA — Lupa Ecoart
 // ==========================================
-// Habla con el Worker en PROXY_URL/admin/… usando el usuario de WordPress y
-// una contraseña de aplicacion. El Worker la reenvia tal cual y WooCommerce
-// aplica los permisos de ese usuario: aca no hay ninguna API key.
+// Habla con el Worker en PROXY_URL/admin/… con el usuario y la clave del panel
+// (tabla users en D1, ver scripts/crear-usuario.mjs). Viajan en cada pedido
+// como "Authorization: Basic": aca no hay ninguna API key.
 //
 // Modo prueba (solo en local): admin?demo trabaja en memoria con los
 // productos de js/demo-data.js, sin tocar la tienda real.
@@ -152,9 +152,6 @@ function friendlyError(status, data) {
     const code = (data && data.code) || '';
     if (['incorrect_password', 'invalid_username', 'invalid_email', 'application_passwords_disabled'].includes(code)) {
         return 'Usuario o contraseña incorrectos.';
-    }
-    if (code === 'rest_not_logged_in') {
-        return 'WordPress no reconoció la clave. La contraseña normal no sirve: usá una contraseña de aplicación (WordPress → Usuarios → Perfil → Contraseñas de aplicación).';
     }
     if (status === 401) return 'Usuario o contraseña incorrectos.';
     // 403 del propio Worker: la ruta no existe en la version publicada.
@@ -876,7 +873,7 @@ async function onEditorSubmit(e) {
         state.editing = null;
         showView('catalog');
         loadCatalog();
-        toast(`"${decodeEntities(data.name)}" ${verb}. En la tienda se ve en hasta 5 minutos.`);
+        toast(`"${decodeEntities(data.name)}" ${verb}. Ya se ve en la tienda.`);
     } catch (err) {
         if (err.status === 401) {
             handleError(err);
@@ -905,7 +902,7 @@ async function onDeleteProduct() {
     const name = decodeEntities(product.name);
     const ok = await confirmDialog(
         '¿Eliminar producto?',
-        `"${name}" deja de verse en la tienda y pasa a la papelera de WordPress, desde donde se puede recuperar.`,
+        `"${name}" deja de verse en la tienda y en el panel. Si fue un error, avisá y se puede recuperar.`,
         'Eliminar'
     );
     if (!ok) return;
@@ -1104,7 +1101,7 @@ function renderOrderDetail(o) {
                     </select>
                     <button id="order-status-save" type="button" class="btn-primary" disabled>Guardar estado</button>
                 </div>
-                <p class="hint">Al cancelar, WooCommerce devuelve el stock de los productos.</p>
+                <p class="hint">Al cancelar, el stock de los productos vuelve a estar disponible.</p>
             </div>
 
             <div class="card p-5">

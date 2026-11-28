@@ -1,7 +1,12 @@
-# Lupa Ecoart — Tienda Online con WooCommerce
+# Lupa Ecoart — Tienda Online
 
-Frontend estático hecho con **Astro + Tailwind CSS** que consume la
-**WooCommerce REST API** para mostrar productos, carrito y checkout.
+Frontend estático hecho con **Astro + Tailwind CSS** y un backend propio en
+**Cloudflare Workers** (base **D1** y fotos en **KV**), todo en planes gratis.
+
+Hasta noviembre de 2026 el backend era WordPress + WooCommerce en Hostinger.
+El Worker nuevo responde con las mismas rutas y el mismo formato que usaba
+WooCommerce, por eso el frontend sigue hablando de "productos de WooCommerce"
+en algunos nombres (`wcFetchJson`, `WC_CONFIG`…).
 
 ## 🏗️ Arquitectura
 
@@ -10,19 +15,28 @@ Navegador
    │
    ├── GitHub Pages ──────────► HTML/CSS/JS estático (build de Astro)
    │
-   └── Cloudflare Worker ─────► WordPress + WooCommerce
-       (agrega las API keys)     (/wp-json/wc/v3/…)
+   └── Cloudflare Worker ─────► D1 (productos, pedidos, cupones, usuarios)
+       lupaecoart-wc-proxy       KV  (fotos de productos y archivos de personalización)
+                                 Mercado Pago (cobros) · CallMeBot (aviso por WhatsApp)
 ```
-
-El frontend **nunca** ve las credenciales de WooCommerce: le pega al Worker,
-y el Worker las agrega del lado del servidor.
 
 ```
 astro.config.mjs         ← Config de Astro (build estático, Tailwind)
 .env.example             ← Template de variables para desarrollo local
-.env                     ← [GITIGNORED] Keys reales para desarrollo
-worker.js                ← Cloudflare Worker (proxy de la API)
-wrangler.toml            ← Config de deploy del Worker
+wrangler.toml            ← Config del Worker (D1, KV, cron, variables)
+migrations/              ← Esquema de la base D1
+worker/
+├── index.js             ← Router: /products, /img, /store, /custom, /admin, /mp
+├── catalog.js           ← Productos, categorías y fotos
+├── store.js             ← Carrito (Cart-Token) y checkout
+├── orders.js            ← Pedidos, stock y cambios de estado
+├── mercadopago.js       ← Preferencias y webhook de Mercado Pago
+├── personalizations.js  ← Textos y archivos que manda el cliente
+├── notify.js            ← Aviso de pedidos por WhatsApp (CallMeBot)
+├── auth.js              ← Login del panel
+└── http.js              ← CORS, errores y utilidades
+scripts/
+└── crear-usuario.mjs    ← Crea un usuario del panel (o le cambia la clave)
 .github/workflows/
 └── deploy.yml           ← Compila el sitio y lo publica en GitHub Pages
 
@@ -34,14 +48,10 @@ src/
 │   ├── carrito.astro    ← Carrito con cupones (localStorage)
 │   ├── checkout.astro   ← Formulario de checkout
 │   ├── pago.astro       ← Vuelta de Mercado Pago (aprobado / pendiente / no completado)
-│   └── admin.astro      ← Panel de tienda (stock, altas y edición de productos)
+│   └── admin.astro      ← Panel de tienda (stock, productos y pedidos)
 ├── layouts/
 │   └── BaseLayout.astro ← Head común + scripts de UI compartidos
-├── components/          ← Lo que se repite en varias páginas
-│   ├── Navbar.astro     ← Navbar desktop (con la sección activa por prop)
-│   ├── MenuToggle.astro ← Botón hamburguesa
-│   ├── Drawer.astro     ← Navegación lateral mobile
-│   └── Footer.astro
+├── components/          ← Navbar, MenuToggle, Drawer, Footer
 ├── styles/
 │   ├── global.css       ← Paleta, tipografía y compatibilidad con Tailwind v3
 │   └── admin.css        ← Clases del panel (.card, .input, .btn-primary…)
@@ -55,7 +65,7 @@ src/
     ├── productos.js     ← Lista con filtros
     ├── producto.js      ← Detalle + productos relacionados
     ├── carrito.js       ← Carrito + cupones
-    ├── checkout.js      ← Pedidos reales con la Store API
+    ├── checkout.js      ← Pedidos reales a través del Worker
     ├── pago.js          ← Resultado del pago al volver de Mercado Pago
     └── admin-globals.js ← Puente de config para public/js/admin.js
 
@@ -86,24 +96,18 @@ import Footer from '../components/Footer.astro';
 
 ## 🧰 Panel de tienda (`/admin`)
 
-`https://lupaecoart.site/admin` — la dueña de la tienda entra con su **usuario de
-WordPress** y una **contraseña de aplicación** y desde ahí:
+`https://lupaecoart.site/admin` — la dueña de la tienda entra con su **usuario**
+y una **clave de 24 letras** (se crean con `scripts/crear-usuario.mjs`) y desde ahí:
 
 - ve el catálogo completo (publicados y borradores) con buscador y filtros;
 - cambia el stock en el momento (disponible / agotado / cantidad);
 - crea productos nuevos y edita los existentes: fotos (se achican solas a
   1600 px), nombre, categoría, descripción, precio, oferta, medidas,
-  publicado y destacado;
-- elimina productos (van a la papelera de WordPress, se pueden recuperar).
+  publicado, destacado y personalizable;
+- elimina productos (quedan en la base con estado `trash`, se pueden recuperar);
+- ve los pedidos, les cambia el estado y descarga las personalizaciones.
 
-Cómo funciona: el panel le pega al Worker en `/admin/…` con la contraseña de
-aplicación, y el Worker la reenvía a WordPress **sin agregar las API keys**. Así
-WooCommerce aplica los permisos del usuario (rol *Gestor de tienda*). No hay
-ninguna clave de escritura guardada en el navegador, en GitHub ni en Cloudflare.
-
-Los cambios se ven en la tienda en hasta 5 minutos (caché del Worker).
-
-Configuración inicial: ver **Paso 7** en `DEPLOY.md`.
+Los cambios se ven en la tienda en el momento.
 
 **Modo prueba local:** `http://localhost:4321/admin?demo` trabaja en memoria con
 los productos de `src/scripts/demo-data.js` (cualquier usuario entra, no toca la
@@ -121,121 +125,66 @@ de `src/pages/admin.astro` para saltear la caché del navegador.
 - Fondos de texto blancos, texto negro; texto blanco sobre zonas oscuras
 - Botones con texto blanco en `primary-700` (oliva oscuro) para que el texto se lea bien
 - Tipografía: Outfit (Google Fonts)
-- Categorías (slugs de WooCommerce): `papeleria`, `corte-laser`, `personalizados`, `reciclables`, `otros` (definidas en `WC_CATEGORIES`, `src/scripts/categories.js`)
+- Categorías: `papeleria`, `corte-laser`, `personalizados`, `reciclables`, `otros`
+  (en `src/scripts/categories.js` y en la tabla `categories` de D1: tienen que coincidir)
 
 ## 👀 Modo boceto
 
-Mientras `PROXY_URL` esté vacío y no haya keys locales, `src/scripts/config.js`
-carga `src/scripts/demo-data.js` y muestra productos de ejemplo (con un aviso
-abajo a la izquierda). Al configurar el backend se apaga solo. Para desactivarlo
-antes: `DEMO: false`.
+Mientras `PROXY_URL` esté vacío, `src/scripts/config.js` carga
+`src/scripts/demo-data.js` y muestra productos de ejemplo (con un aviso abajo a
+la izquierda). Para desactivarlo antes: `DEMO: false`.
 
 ## 🖥️ Desarrollo local
 
 ```bash
 npm install
-npm run dev        # http://localhost:4321
-npm run build      # compila a dist/
-npm run preview    # sirve dist/ como lo hará GitHub Pages
+npx wrangler d1 migrations apply lupaecoart --local   # base local, una vez
+node scripts/crear-usuario.mjs prueba "Tienda de prueba" --local
+npx wrangler dev --local                               # Worker en http://localhost:8787
+cp .env.example .env                                   # la tienda local usa ese Worker
+npm run dev                                            # http://localhost:4321
 ```
 
-Para trabajar contra un WordPress local:
-
-1. Levantá el sitio de WordPress en **LocalWP** (`lupaecoart.local`).
-2. En WordPress: **WooCommerce → Ajustes → Avanzado → REST API** → crear una clave
-   con permisos de **Lectura**.
-3. Copiá el template y pegá tus keys:
-
-   ```bash
-   cp .env.example .env
-   ```
-
-`.env` está en `.gitignore` y nunca se sube. Ojo: todo lo que empieza con
-`PUBLIC_` termina en el bundle que ve el navegador, así que ahí van solo las
-keys del WordPress local, nunca las de producción (esas viven como secrets del
-Worker).
-
-### CORS en el WordPress local
-
-Si el frontend corre en otro puerto que WordPress, agregá esto a `functions.php`
-del tema (o a un plugin tipo *Code Snippets*):
-
-```php
-add_action('rest_api_init', function () {
-    remove_filter('rest_pre_serve_request', 'rest_send_headers');
-    add_filter('rest_pre_serve_request', function ($value) {
-        header('Access-Control-Allow-Origin: *');
-        header('Access-Control-Allow-Methods: GET, OPTIONS');
-        return $value;
-    });
-}, 1);
-```
-
-En producción esto **no hace falta**: el Worker ya devuelve los headers de CORS.
+Las variables del Worker local van en `.dev.vars` (gitignored), por ejemplo
+`ALLOWED_ORIGINS=http://localhost:4321`. La base local vive en `.wrangler/`.
 
 ## 🌐 Deploy
 
-### 1. Frontend → GitHub Pages
-
-El sitio se compila, así que Pages tiene que servir el build en vez de los
-archivos del repo. Una sola vez, en GitHub:
-
-**Settings → Pages → Source: GitHub Actions**
-
-Después, cada `git push` a `main` dispara `.github/workflows/deploy.yml`, que
-corre `npm ci && npm run build` y publica `dist/`.
-
-### 2. Proxy de la API → Cloudflare Workers
-
-```bash
-npm install -g wrangler
-wrangler login
-wrangler secret put WC_BASE_URL          # ej: https://tienda.lupaecoart.com
-wrangler secret put WC_CONSUMER_KEY      # ck_…
-wrangler secret put WC_CONSUMER_SECRET   # cs_…
-wrangler secret put ALLOWED_ORIGINS      # ej: https://70m1dev.github.io,https://lupaecoart.com
-wrangler deploy
-```
-
-Después de deployar, poné la URL del Worker en `PROXY_URL` dentro de
-`src/scripts/config.js` y hacé push.
-
-El Worker:
-
-- en la zona pública solo acepta `GET` y solo deja pasar `/products`,
-  `/products/{id}` y `/products/categories` (nadie puede leer órdenes ni
-  clientes a través del proxy);
-- ignora `consumer_key` / `consumer_secret` que mande el cliente;
-- cachea 5 minutos en el edge la zona pública;
-- en `/admin/…` exige usuario + contraseña de aplicación, no usa las API keys,
-  no cachea, rechaza orígenes fuera de `ALLOWED_ORIGINS` y solo permite
-  productos, categorías, subida de fotos y `/me`;
-- responde CORS solo a los orígenes de `ALLOWED_ORIGINS`.
-
-### 3. WordPress
-
-WordPress **no** va en GitHub Pages — necesita PHP y MySQL, así que vive en un
-hosting aparte. El frontend solo le habla por la REST API a través del Worker.
+- **Frontend:** cada `git push` a `main` dispara `.github/workflows/deploy.yml`,
+  que compila con Astro y publica `dist/` en GitHub Pages.
+- **Worker:** `npx wrangler deploy`. La primera instalación (crear la base, las
+  fotos, los secrets y el usuario) está en `DEPLOY.md`.
 
 ## 🔒 Seguridad
 
-- Las keys de WooCommerce viven únicamente como **secrets de Cloudflare**.
-- `.env` está en `.gitignore`; si alguna vez se subió una key, hay que
-  **regenerarla** desde WooCommerce, no alcanza con borrar el archivo.
-- Usá una clave de API con permisos de **solo lectura**.
+- Ningún secreto vive en el repo ni en el navegador: el token de Mercado Pago,
+  los datos de la cuenta bancaria y CallMeBot son **secrets de Cloudflare**.
+- Las claves del panel se guardan solo como hash con sal; la clave en texto
+  queda en `.secretos/` (gitignored) para pasársela a quien la use.
+- El Worker recalcula precios, stock y cupón en cada pedido: el navegador nunca
+  decide un precio.
+- `/store` y `/admin` rechazan orígenes fuera de `ALLOWED_ORIGINS`.
+- Un aviso de Mercado Pago solo trae el id del pago: el Worker le pregunta el
+  estado real a la API con el token, así que un aviso falso no marca nada como pagado.
 
 ## 🛒 Checkout y pagos
 
 El carrito funciona con `localStorage`. Al confirmar, `src/scripts/checkout.js`
-arma el pedido con la **Store API** de WooCommerce a través del Worker
-(`/store/…`): WooCommerce calcula precios, stock y cupón, y crea el pedido.
+arma el pedido a través del Worker (`/store/…`), que calcula precios, stock y
+cupón y crea el pedido en D1. El envío siempre se coordina con el cliente.
 
-Los métodos de pago los decide WooCommerce; el checkout muestra los que conoce
-(`PAYMENT_METHODS` en `checkout.js`):
+Métodos de pago (`PAYMENT_METHODS` en `wrangler.toml`; cada uno aparece solo si
+está configurado):
 
-- **Mercado Pago** (`woo-mercado-pago-basic`, Checkout Pro): el cliente va a
-  Mercado Pago a pagar y vuelve a `/pago`, que muestra el resultado. El pedido
-  pasa a *Procesando* cuando Mercado Pago le avisa a WordPress que se acreditó.
-- **Transferencia bancaria** (`bacs`) y **Coordinar por WhatsApp** (`cod`).
+- **Mercado Pago** (Checkout Pro, secret `MP_ACCESS_TOKEN`): el cliente paga en
+  Mercado Pago y vuelve a `/pago`. El pedido pasa a *Procesando* cuando llega el
+  aviso del pago aprobado a `/mp/webhook`. Si nunca paga, a las 3 horas se
+  cancela solo y el stock vuelve (cron del Worker).
+- **Transferencia bancaria** (secret `BACS_INSTRUCTIONS`): al confirmar se le
+  muestran los datos de la cuenta; el pedido queda *En espera*.
+- **Coordinar por WhatsApp** (`cod`): el pedido pasa a *Procesando*.
 
-Configuración de Mercado Pago: ver **Paso 9** en `DEPLOY.md`.
+No se mandan mails: la confirmación se muestra en pantalla y la tienda escribe
+por WhatsApp. Cada pedido nuevo le avisa a la tienda por WhatsApp (CallMeBot).
+
+Los cupones viven en la tabla `coupons` de D1 (por ahora se cargan a mano, ver `DEPLOY.md`).

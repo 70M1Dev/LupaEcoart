@@ -1,283 +1,158 @@
 # Deploy — Lupa Ecoart
 
-## Arquitectura
-
 ```
-                      ┌─────────────────────────────┐
-   Cliente ──────────►│ FRONTEND (estatico)         │
-                      │ GitHub Pages                │
-                      │ build de Astro (dist/)      │
-                      └──────────────┬──────────────┘
-                                     │ fetch(PROXY_URL/products)
-                                     ▼
-                      ┌─────────────────────────────┐
-                      │ CLOUDFLARE WORKER (gratis)  │
-                      │ worker.js                   │
-                      │ agrega ck_/cs_ del lado     │
-                      │ del servidor                │
-                      └──────────────┬──────────────┘
-                                     │ /wp-json/wc/v3/products
-                                     ▼
-                      ┌─────────────────────────────┐
-                      │ WORDPRESS + WOOCOMMERCE     │
-                      │ Hostinger (PHP + MySQL)     │
-                      │ productos, stock, pedidos   │
-                      └─────────────────────────────┘
+Navegador ──► GitHub Pages (lupaecoart.site, build de Astro)
+         └──► Cloudflare Worker lupaecoart-wc-proxy
+                 ├─ D1 "lupaecoart"   productos, pedidos, cupones, usuarios del panel
+                 ├─ KV IMAGES         fotos de productos
+                 ├─ KV CUSTOM_FILES   archivos de personalización de los pedidos
+                 ├─ Mercado Pago      cobros (Checkout Pro) + webhook /mp/webhook
+                 └─ CallMeBot         aviso de pedidos nuevos por WhatsApp
 ```
 
-El navegador **nunca** ve las API keys de WooCommerce. Viven como secrets en
-Cloudflare y solo el Worker las usa.
+Todo entra en el plan gratis de Cloudflare (Workers, D1 y KV no piden tarjeta).
+Hasta noviembre de 2026 el backend era WordPress + WooCommerce en Hostinger; el
+plan venció y se reemplazó por este Worker, que mantiene las mismas rutas.
 
----
-
-## Paso 1 — Hostinger: instalar WordPress
-
-En hPanel:
-
-1. **Sitios web → Agregar sitio web → WordPress**.
-2. Instalalo en un subdominio dedicado, por ejemplo `tienda.tudominio.com`.
-   Asi el dominio raiz queda libre para el frontend estatico.
-3. Durante la instalacion, elegi instalar **WooCommerce**.
-4. Activa **SSL** (hPanel → Seguridad → SSL). La REST API tiene que ir por HTTPS.
-
-> El tema de WordPress da igual: el cliente nunca lo ve. El frontend es el HTML
-> de este repo.
-
-### Ajustes de WordPress en Hostinger
-
-- `Ajustes → Enlaces permanentes` → **Nombre de la entrada**. Con "Simple" la
-  ruta `/wp-json/` no funciona y la API devuelve 404.
-- Si esta activo **LiteSpeed Cache**, dejá sin tildar "Cachear REST API"
-  (el Worker ya cachea 5 minutos).
-- Probá que la API responde abriendo `https://tienda.tudominio.com/wp-json/`
-  (tiene que mostrar JSON). Mientras no haya dominio sirve el dominio temporal
-  de Hostinger (`*.hostingersite.com`), siempre con **https**.
-
-## Paso 2 — Configurar la tienda
-
-1. `WooCommerce → Ajustes → General`: moneda **UYU**, país Uruguay.
-2. `Productos → Categorías`: crear estas categorías con el **slug exacto**
-   (el frontend filtra por slug):
-
-   | Nombre | Slug |
-   |---|---|
-   | Papelería | `papeleria` |
-   | Corte láser | `corte-laser` |
-   | Personalizados | `personalizados` |
-   | Reciclables | `reciclables` |
-   | Otros | `otros` |
-
-3. `Productos → Atributos`: crear el atributo **Medida** (lo usan los productos
-   que se venden en varios tamaños).
-4. `Usuarios → Añadir nuevo`: crear el usuario del cliente con rol
-   **Gestor de tienda** (carga productos y stock sin acceso a plugins).
-5. Cargar 2 o 3 productos de prueba con foto, precio y categoría. Marcar alguno
-   con ⭐ **Destacado** para que aparezca en el inicio.
-6. Pagos: **Mercado Pago** (ver *Paso 9*), más *Transferencia bancaria* y
-   *Contra reembolso* (en el checkout se llama "Coordinar por WhatsApp") en
-   `WooCommerce → Ajustes → Pagos`.
-
-## Paso 3 — Crear la API key de lectura
-
-En Hostinger, dentro de WordPress:
-
-1. `WooCommerce → Ajustes → Avanzado → REST API → Crear una clave`.
-2. Descripcion: `Lupa Ecoart Frontend`, Usuario: tu admin, Permisos: **Lectura**.
-3. Copia el `Consumer key` (`ck_…`) y el `Consumer secret` (`cs_…`).
-   Se muestran **una sola vez**.
-
-> Permisos de solo lectura. Si alguna vez se filtran, nadie puede modificar la
-> tienda con ellas.
-
-## Paso 4 — Deployar el Worker en Cloudflare
-
-Requiere Node.js instalado.
+Todos los comandos se corren en la carpeta del proyecto. `wrangler` ya viene
+con `npx`; la primera vez hay que iniciar sesión **con la cuenta de Cloudflare
+de la tienda** (la del subdominio `upa-coart.workers.dev`):
 
 ```bash
-npm install -g wrangler
-wrangler login
-
-wrangler secret put WC_BASE_URL          # https://tienda.tudominio.com   (sin barra final)
-wrangler secret put WC_CONSUMER_KEY      # ck_...
-wrangler secret put WC_CONSUMER_SECRET   # cs_...
-wrangler secret put ALLOWED_ORIGINS      # https://70m1dev.github.io,https://tudominio.com
-
-wrangler deploy
+npx wrangler login
 ```
 
-`wrangler deploy` imprime la URL del Worker
-(`https://lupaecoart-wc-proxy.<algo>.workers.dev`).
-
-**Alternativa sin Node:** Cloudflare Dashboard → *Workers & Pages* → *Create
-Worker* → pega el contenido de `worker.js` → *Settings → Variables* → agrega las
-4 variables como **Secret**.
-
-Probalo:
+## Paso 1 — Base de datos y fotos (una sola vez)
 
 ```bash
-curl "https://lupaecoart-wc-proxy.<algo>.workers.dev/products?per_page=1"
+npx wrangler d1 create lupaecoart              # copiar el database_id a wrangler.toml
+npx wrangler kv namespace create IMAGES        # copiar el id a wrangler.toml
+npx wrangler d1 migrations apply lupaecoart --remote
 ```
 
-## Paso 5 — Conectar el frontend
+La migración crea las tablas y las 5 categorías (`papeleria`, `corte-laser`,
+`personalizados`, `reciclables`, `otros`). Los pedidos empiezan en el #1001.
 
-En `src/scripts/config.js`, poné la URL del Worker:
+## Paso 2 — Secrets
 
-```javascript
-PROXY_URL: env.PUBLIC_WC_PROXY_URL ?? 'https://lupaecoart-wc-proxy.<algo>.workers.dev',
-```
-
-Y publicá:
+Se cargan encriptados en Cloudflare: no van en el repo ni en el chat.
 
 ```bash
-git add src/scripts/config.js && git commit -m "Conecta el frontend al Worker" && git push
+npx wrangler secret put ALLOWED_ORIGINS     # https://lupaecoart.site,https://70m1dev.github.io
+npx wrangler secret put MP_ACCESS_TOKEN     # ver Paso 5
+npx wrangler secret put BACS_INSTRUCTIONS   # datos de la cuenta para transferir (ver abajo)
+npx wrangler secret put CALLMEBOT_PHONE     # ver Paso 6
+npx wrangler secret put CALLMEBOT_APIKEY
 ```
 
-### Frontend en GitHub Pages
+`BACS_INSTRUCTIONS` es el texto que ve el cliente al elegir transferencia, por
+ejemplo banco, tipo y número de cuenta, titular y "mandá el comprobante por
+WhatsApp". Para cortar líneas, escribirlo en un archivo y cargarlo con
+`npx wrangler secret put BACS_INSTRUCTIONS < datos-cuenta.txt` (y borrar el archivo).
 
-El sitio se compila con Astro, asi que Pages tiene que servir el resultado del
-build en vez de los archivos del repo. Una sola vez, en GitHub:
+Cada método de pago aparece en el checkout solo si está configurado:
+Mercado Pago con `MP_ACCESS_TOKEN` y transferencia con `BACS_INSTRUCTIONS`.
+"Coordinar por WhatsApp" está siempre. El orden y cuáles se ofrecen se cambian
+en `PAYMENT_METHODS` (`wrangler.toml`).
 
-**Settings → Pages → Source: GitHub Actions**
+Los secrets viejos de WooCommerce (`WC_BASE_URL`, `WC_CONSUMER_KEY`,
+`WC_CONSUMER_SECRET`) ya no se usan y se pueden borrar con `npx wrangler secret delete`.
 
-A partir de ahi, cada push a `main` dispara `.github/workflows/deploy.yml`, que
-corre `npm ci && npm run build` y publica `dist/`.
+## Paso 3 — Publicar el Worker
 
-### Frontend en Hostinger (opcional, para usar el dominio raiz)
-
-El deploy por Git de hPanel **ya no sirve tal cual**: clona el repo pero no
-corre el build, y lo que hay que publicar es `dist/`, no la raiz. Las opciones
-son subir `dist/` por FTP despues de cada `npm run build`, o dejar el frontend
-en GitHub Pages y apuntarle el dominio desde Cloudflare (Paso 6).
-
-## Paso 6 — Dominio en Cloudflare (cuando lo tengas)
-
-1. Cloudflare → *Add a site* → tu dominio.
-2. Cloudflare te da 2 nameservers → cargalos en Hostinger
-   (hPanel → Dominios → DNS / Nameservers).
-3. Registros DNS:
-
-   | Tipo | Nombre | Contenido | Proxy |
-   |---|---|---|---|
-   | A | `tienda` | IP de Hostinger | 🟠 |
-   | A / CNAME | `@` | Hostinger, o GitHub Pages | 🟠 |
-   | Worker route | `api` | `lupaecoart-wc-proxy` | — |
-
-4. Descomenta el bloque `[[routes]]` de `wrangler.toml`, corre `wrangler deploy`
-   y actualiza `PROXY_URL` a `https://api.tudominio.com`.
-
-## Paso 7 — Panel de tienda (`/admin`)
-
-1. **Usuario de la dueña**: `Usuarios → Añadir nuevo`, rol **Gestor de tienda**
-   (si ya existe, revisá el rol).
-2. **Contraseña de aplicación**: entrá a WordPress *con ese usuario* →
-   `Usuarios → Perfil` → abajo de todo, *Contraseñas de aplicación* → nombre
-   `Panel Lupa Ecoart` → **Añadir**. Copiá la clave (24 letras en grupos de 4):
-   se muestra **una sola vez**. Esa es la "contraseña" del panel.
-   Para quitarle el acceso a un dispositivo, se revoca desde la misma pantalla.
-3. **Worker**: `ALLOWED_ORIGINS` tiene que incluir el dominio del panel
-   (`https://lupaecoart.site`). Después `wrangler deploy` para publicar las
-   rutas `/admin/…`.
-4. Entrá a `https://lupaecoart.site/admin` y probá.
-
-### Si el login dice "WordPress no reconoció la clave"
-
-Con usuario y clave correctos, eso significa que el hosting le está sacando el
-header `Authorization` a PHP. En Hostinger → Administrador de archivos →
-`.htaccess` de WordPress, agregá **arriba** del bloque `# BEGIN WordPress`:
-
-```apache
-<IfModule mod_rewrite.c>
-RewriteEngine On
-RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
-</IfModule>
-SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+```bash
+npx wrangler deploy
+curl https://lupaecoart-wc-proxy.upa-coart.workers.dev/products/categories
 ```
 
-Si hay algún plugin de seguridad (Wordfence, iThemes, etc.), revisá que no tenga
-desactivadas las contraseñas de aplicación o la REST API.
+Tiene que devolver las 5 categorías en JSON.
 
-## Paso 8 — Aviso de pedidos por WhatsApp (CallMeBot)
+## Paso 4 — Usuario del panel
 
-Con cada pedido nuevo del checkout, el Worker manda un WhatsApp a la tienda con
-número de pedido, total, método de pago, cliente (con link `wa.me`), productos,
-envío y nota. Es gratis y solo avisa a la tienda, no a los clientes.
+```bash
+node scripts/crear-usuario.mjs <usuario> "<Nombre visible>"
+```
 
-1. Desde el WhatsApp del número que va a recibir los avisos (`+598 94 319 604`),
-   agendá el contacto de CallMeBot **+34 623 76 13 63** (vigente en septiembre de
-   2026; el número cambia seguido: confirmalo siempre en
-   https://www.callmebot.com/blog/free-api-whatsapp-messages/). Si la apikey no
-   llega en 2 minutos, CallMeBot pide volver a intentar recién a las 24 horas.
-2. Mandale el mensaje: `I allow callmebot to send me messages`
-3. Te responde con tu **apikey**. Cargala en Cloudflare (no va en GitHub ni en el chat):
+Genera una clave al azar de 24 letras, guarda en D1 solo su hash y deja la
+clave en `.secretos/panel-<usuario>.txt` (fuera de git) para pasársela a la
+dueña por un canal privado. Correrlo de nuevo con el mismo usuario le cambia la
+clave (la vieja deja de andar en todos los dispositivos).
 
-   ```bash
-   wrangler secret put CALLMEBOT_PHONE    # 59894319604
-   wrangler secret put CALLMEBOT_APIKEY   # la apikey que te mandó
-   ```
+Entrar a `https://lupaecoart.site/admin` y probar.
 
-4. `wrangler deploy` y hacé un pedido de prueba.
+## Paso 5 — Mercado Pago (Checkout Pro)
 
-Sin esos dos secrets el Worker no manda nada. Si CallMeBot falla, el pedido se
-crea igual (el error queda en `wrangler tail`).
+1. Con la cuenta de Mercado Pago de la tienda, entrar a
+   **mercadopago.com.uy/developers → Tus integraciones → Crear aplicación**
+   (tipo "Pagos online", producto **Checkout Pro**).
+2. En la aplicación → **Credenciales de producción** → copiar el **Access Token**
+   (`APP_USR-…`) y cargarlo con `npx wrangler secret put MP_ACCESS_TOKEN`.
+3. `npx wrangler deploy` no hace falta: los secrets se aplican solos.
 
-El número de la tienda para los botones de WhatsApp del checkout ("Enviar
-comprobante", "Escribinos") está en `WHATSAPP_NUMBER`, `src/scripts/config.js`.
+No hay que configurar webhooks en el panel de Mercado Pago: cada pedido le dice
+a dónde avisar (`notification_url` = `…workers.dev/mp/webhook`) y a dónde volver
+(`back_urls` = `https://lupaecoart.site/pago`).
 
-## Paso 9 — Mercado Pago (Checkout Pro)
+Estados del pedido:
 
-El checkout ofrece Mercado Pago cuando WooCommerce informa el método
-`woo-mercado-pago-basic` (Checkout Pro): el cliente confirma el pedido, va a
-Mercado Pago a pagar y vuelve a `https://lupaecoart.site/pago`.
-
-En WordPress, con el plugin **Mercado Pago** (`WooCommerce → Mercado Pago`):
-
-1. **Vincular la cuenta** de Mercado Pago de la tienda (paso 1 del plugin).
-2. `WooCommerce → Ajustes → Pagos → Mercado Pago - Checkout Pro → Gestionar`:
-   - **Activar el checkout**: tildado.
-   - **Experiencia de pago**: `Redirect`. Con `Modal` el pago se abre en una
-     página de WordPress, que el cliente no tiene que ver.
-   - En *Configuración Avanzada*, las tres URL de retorno (**éxito**, **pago
-     rechazado** y **pago pendiente**): `https://lupaecoart.site/pago`.
-     Si quedan vacías, Mercado Pago devuelve al cliente al WordPress de
-     Hostinger.
-3. **Checkout API** (tarjeta dentro de la página) y **Checkout API Efectivo**
-   quedan **desactivados**: necesitan campos del plugin que este frontend no
-   tiene, y Checkout Pro ya cubre tarjetas, Abitab y Redpagos.
-4. Paso 4 del plugin: **Modo Ventas (Producción)** para cobrar de verdad. En
-   *Modo Test* el cliente cae en el checkout de prueba, que solo acepta
-   usuarios y tarjetas de prueba.
-
-El estado del pedido lo actualiza Mercado Pago por su cuenta: le avisa directo
-a WordPress (webhook) y el pedido pasa de *Pendiente de pago* a *Procesando*
-cuando se acredita. La página `/pago` es solo informativa.
-
-Ojo con `WooCommerce → Ajustes → Productos → Inventario → Mantener en
-inventario (minutos)`: pasado ese tiempo WooCommerce cancela los pedidos que
-siguen pendientes de pago. Con 60 minutos, un pago en Abitab o Redpagos hecho
-más tarde llega a un pedido ya cancelado.
+| Mercado Pago | Pedido |
+| --- | --- |
+| Se creó el link de pago | Pendiente de pago (stock tomado) |
+| Aprobado | Procesando, con fecha de pago (y aviso por WhatsApp) |
+| Pendiente (Abitab, Redpagos) | En espera |
+| Rechazado | Fallido (vuelve el stock; si reintenta y paga, pasa a Procesando) |
+| Devuelto / contracargo | Reembolsado (vuelve el stock) |
+| Nunca pagó en 3 horas | Cancelado por el cron (vuelve el stock) |
 
 Para probarlo de punta a punta hay que hacer una compra real chica desde otra
 cuenta de Mercado Pago (no deja pagarse a uno mismo) y después devolverla desde
-Mercado Pago.
+Mercado Pago. Los errores quedan en `npx wrangler tail`.
 
----
+## Paso 6 — Aviso de pedidos por WhatsApp (CallMeBot)
 
-## Checklist
+Con cada pedido nuevo el Worker manda un WhatsApp a la tienda con número,
+total, método de pago, cliente (con link `wa.me`), productos y nota. Solo avisa
+a la tienda, no a los clientes.
 
-- [ ] WordPress instalado en Hostinger con SSL
-- [ ] Enlaces permanentes en "Nombre de la entrada" y `/wp-json/` responde JSON
-- [ ] WooCommerce instalado y moneda en UYU
-- [ ] Categorías creadas con los slugs `papeleria`, `corte-laser`, `personalizados`, `reciclables`, `otros`
-- [ ] Atributo **Medida** creado
-- [ ] Usuario del cliente con rol **Gestor de tienda**
-- [ ] Productos de prueba cargados (alguno destacado)
-- [ ] API key de **lectura** creada
-- [ ] Worker deployado con los 4 secrets
-- [ ] `curl` al Worker devuelve JSON de productos
-- [ ] GitHub Pages con **Source: GitHub Actions** (el sitio se compila con Astro)
-- [ ] `PROXY_URL` actualizado en `src/scripts/config.js` y pusheado (apaga el modo boceto)
-- [ ] `ALLOWED_ORIGINS` incluye el dominio real del frontend
-- [ ] Contraseña de aplicación creada para el usuario *Gestor de tienda*
-- [ ] Worker redeployado con las rutas `/admin/…`
-- [ ] Login en `/admin` funciona y se puede cambiar el stock de un producto
-- [ ] Mercado Pago: Checkout Pro activo, URL de retorno a `/pago` y Modo Ventas (Producción)
+1. Desde el WhatsApp que va a recibir los avisos (`+598 94 319 604`), agendar el
+   contacto de CallMeBot (el número cambia seguido: confirmarlo en
+   https://www.callmebot.com/blog/free-api-whatsapp-messages/).
+2. Mandarle: `I allow callmebot to send me messages`
+3. Responde con la **apikey**: cargarla con `npx wrangler secret put CALLMEBOT_APIKEY`
+   y el número con `npx wrangler secret put CALLMEBOT_PHONE` (`59894319604`).
+
+Sin esos dos secrets no se manda nada. Si CallMeBot falla, el pedido se crea igual.
+
+## Paso 7 — Frontend
+
+`git push` a `main` y GitHub Actions compila y publica en Pages
+(**Settings → Pages → Source: GitHub Actions**, una sola vez). La URL del
+Worker está en `PROXY_URL`, `src/scripts/config.js`.
+
+## Cupones
+
+No tienen pantalla en el panel todavía. Se cargan con SQL:
+
+```bash
+npx wrangler d1 execute lupaecoart --remote --command "INSERT INTO coupons (code, discount_type, amount, usage_limit, date_expires) VALUES ('VERANO10', 'percent', 10, 100, '2027-03-01T03:00:00Z')"
+```
+
+`discount_type`: `percent` o `fixed_cart` (monto fijo en pesos). Opcionales:
+`usage_limit`, `minimum_amount`, `date_expires`. Para apagar uno: `UPDATE coupons SET active = 0 WHERE code = 'VERANO10'`.
+
+## Recuperar un producto eliminado
+
+Eliminar desde el panel lo deja con estado `trash`:
+
+```bash
+npx wrangler d1 execute lupaecoart --remote --command "UPDATE products SET status = 'draft' WHERE id = 12"
+```
+
+## Respaldo
+
+D1 guarda 7 días de historial en el plan gratis (Time Travel): `npx wrangler d1 time-travel info lupaecoart`.
+Para una copia propia: `npx wrangler d1 export lupaecoart --remote --output respaldo.sql`.
+
+## Probar en local
+
+Ver "Desarrollo local" en el `README.md`.

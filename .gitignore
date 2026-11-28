@@ -24,3 +24,6 @@ debug.log
 # Cloudflare Wrangler (cache local y secrets de desarrollo)
 .wrangler/
 .dev.vars
+
+# Claves del panel que genera scripts/crear-usuario.mjs
+.secretos/

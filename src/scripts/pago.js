@@ -5,11 +5,11 @@ import { clearPendingPayment, getCart, readPendingPayment, saveCartToStorage } f
 // PAGO — vuelta de Mercado Pago
 // ==========================================
 // Mercado Pago trae al cliente a esta página al terminar o abandonar el pago
-// (las tres "URL de retorno" del plugin apuntan acá) y agrega el resultado en
-// la URL: ?status=approved|pending|in_process|rejected|null&external_reference=…
+// (las tres back_urls de la preferencia que arma el Worker apuntan acá) y
+// agrega el resultado en la URL: ?status=approved|pending|in_process|rejected|null&external_reference=…
 //
-// Es solo informativo: el estado real del pedido lo cambia Mercado Pago en
-// WooCommerce por su cuenta (webhook), no esta página.
+// Es solo informativo: el estado real del pedido lo cambia el Worker cuando
+// Mercado Pago le avisa (webhook /mp/webhook), no esta página.
 // ==========================================
 
 const params = new URLSearchParams(location.search);
@@ -62,7 +62,7 @@ function render() {
     if (result === 'none') {
         box.innerHTML = `
             <h2 class="text-2xl font-semibold mb-2">No hay ningún pago para mostrar</h2>
-            <p class="text-neutral-600 mb-6">Si hiciste un pedido, te enviamos el detalle por mail.</p>
+            <p class="text-neutral-600 mb-6">Si hiciste un pedido y tenés dudas, escribinos por WhatsApp.</p>
             <a href="./" class="inline-block text-primary-700 font-semibold underline">Volver a la tienda</a>`;
         return;
     }
@@ -74,7 +74,7 @@ function render() {
         clearPendingPayment();
         document.getElementById('payment-title').textContent = '¡Gracias por tu compra!';
         title = 'Pago aprobado';
-        text = `Recibimos el pago de tu ${order}. Te va a llegar la confirmación por mail y te escribimos para coordinar el envío.`;
+        text = `Recibimos el pago de tu ${order}. Te escribimos para coordinar el envío.`;
         actions = whatsappButton('Escribinos por WhatsApp', `¡Hola! Pagué el ${order} en Lupa Ecoart con Mercado Pago.`);
     } else if (result === 'pending') {
         clearPendingPayment();
