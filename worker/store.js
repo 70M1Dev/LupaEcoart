@@ -11,7 +11,8 @@ import { HttpError, cleanText, json, nowIso, readJsonBody, round2 } from './http
 import { getProductRow, imageUrl, pricing, stockLimitOf } from './catalog.js';
 import { PAYMENT_TITLES, getOrderRow, orderSearchText, reserveStock, setOrderStatus, toOrderJson } from './orders.js';
 import { readPersonalizations, savePersonalizations } from './personalizations.js';
-import { createPreference, mercadoPagoEnabled } from './mercadopago.js';
+import { createPreference } from './mercadopago.js';
+import { loadPaymentConfig } from './settings.js';
 import { notifyNewOrder } from './notify.js';
 
 const MAX_STORE_BODY_BYTES = 64 * 1024;
@@ -51,11 +52,13 @@ function decodeToken(raw) {
 // Pagos habilitados
 // ------------------------------------------
 
-export function enabledPayments(env) {
+// Mercado Pago y transferencia se ofrecen solo si la dueña los configuro y los
+// tiene activos en el panel (Métodos de cobro). config: loadPaymentConfig().
+export function enabledPayments(env, config) {
     const wanted = (env.PAYMENT_METHODS || 'woo-mercado-pago-basic,bacs,cod').split(',').map(s => s.trim());
     return wanted.filter(id => {
-        if (id === 'woo-mercado-pago-basic') return mercadoPagoEnabled(env);
-        if (id === 'bacs') return Boolean((env.BACS_INSTRUCTIONS || '').trim());
+        if (id === 'woo-mercado-pago-basic') return config.mpEnabled;
+        if (id === 'bacs') return config.bacsEnabled;
         return id === 'cod';
     });
 }
@@ -152,7 +155,7 @@ async function priceCart(env, state, { strict = false } = {}) {
     return { lines, subtotal, discount, total: round2(subtotal - discount), coupon };
 }
 
-function cartJson(env, origin, state, priced) {
+function cartJson(env, origin, state, priced, config) {
     return {
         items: priced.lines.map(l => {
             const images = JSON.parse(l.row.images || '[]');
@@ -183,15 +186,15 @@ function cartJson(env, origin, state, priced) {
         // El envio siempre se coordina con el cliente: no hay tarifas que elegir.
         needs_shipping: false,
         shipping_rates: [],
-        payment_methods: enabledPayments(env),
+        payment_methods: enabledPayments(env, config),
         errors: [],
     };
 }
 
 async function cartResponse(env, origin, state, cors) {
-    const priced = await priceCart(env, state);
+    const [priced, config] = await Promise.all([priceCart(env, state), loadPaymentConfig(env)]);
     state.items = priced.lines.map(l => ({ id: l.product_id, quantity: l.quantity }));
-    return json(cartJson(env, origin, state, priced), 200, {
+    return json(cartJson(env, origin, state, priced, config), 200, {
         'Cart-Token': encodeToken(state),
         'Cache-Control': 'no-store',
         ...cors,
@@ -260,7 +263,7 @@ function cleanAddress(raw) {
     return out;
 }
 
-function validateCheckout(body, env) {
+function validateCheckout(body, env, config) {
     const billing = cleanAddress(body.billing_address);
     const email = cleanText(body.billing_address && body.billing_address.email, 120);
     const missing = Object.keys(REQUIRED).filter(k => !billing[k]).map(k => REQUIRED[k]);
@@ -272,7 +275,7 @@ function validateCheckout(body, env) {
 
     const shipping = cleanAddress(body.shipping_address && body.shipping_address.address_1 ? body.shipping_address : body.billing_address);
     const method = String(body.payment_method || '');
-    if (!enabledPayments(env).includes(method)) throw new HttpError('Elegí un método de pago.', 400, 'woocommerce_rest_invalid_payment_method');
+    if (!enabledPayments(env, config).includes(method)) throw new HttpError('Elegí un método de pago.', 400, 'woocommerce_rest_invalid_payment_method');
     return { billing, shipping, method, note: cleanText(body.customer_note, 4000) };
 }
 
@@ -284,7 +287,8 @@ async function checkout(request, env, url, ctx, state, cors) {
     const body = await readJsonBody(request, MAX_STORE_BODY_BYTES);
     if (!state.items.length) throw new HttpError('Tu carrito está vacío.', 400, 'woocommerce_rest_cart_empty');
 
-    const { billing, shipping, method, note } = validateCheckout(body, env);
+    const config = await loadPaymentConfig(env);
+    const { billing, shipping, method, note } = validateCheckout(body, env, config);
     const personalizations = await readPersonalizations(env, body.lupa_personalizations);
     const priced = await priceCart(env, state, { strict: true });
     if (!priced.lines.length) throw new HttpError('Tu carrito está vacío.', 400, 'woocommerce_rest_cart_empty');
@@ -335,7 +339,7 @@ async function checkout(request, env, url, ctx, state, cors) {
 
     if (method === 'woo-mercado-pago-basic') {
         try {
-            const pref = await createPreference(env, row, lineItems, billing, url.origin);
+            const pref = await createPreference(env, config.mpToken, row, lineItems, billing, url.origin);
             await env.DB.prepare('UPDATE orders SET mp_preference_id = ?, payment_url = ? WHERE id = ?').bind(pref.id, pref.url, orderId).run();
             paymentResult.redirect_url = pref.url;
         } catch (err) {
@@ -345,7 +349,7 @@ async function checkout(request, env, url, ctx, state, cors) {
             paymentResult.payment_details.push({ key: 'error', value: 'No se pudo iniciar el pago con Mercado Pago. Probá de nuevo o elegí otra forma de pago.' });
         }
     } else if (method === 'bacs') {
-        paymentResult.payment_details.push({ key: 'instructions', value: String(env.BACS_INSTRUCTIONS || '').trim() });
+        paymentResult.payment_details.push({ key: 'instructions', value: config.bacsText });
     }
 
     if (paymentResult.payment_status === 'success') ctx.waitUntil(notifyNewOrder(env, toOrderJson(row)));

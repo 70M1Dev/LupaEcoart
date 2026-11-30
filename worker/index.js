@@ -27,7 +27,8 @@ import {
 import { handleStore } from './store.js';
 import { adminPersonalizations, handleCustomUpload } from './personalizations.js';
 import { adminGetOrder, adminListOrders, adminUpdateOrder, getOrderRow, releaseAbandonedOrders } from './orders.js';
-import { handleMercadoPagoWebhook } from './mercadopago.js';
+import { adminSaveMercadoPago, handleMercadoPagoWebhook } from './mercadopago.js';
+import { adminDeletePaymentMethod, adminGetPaymentMethods, adminSaveBacs } from './settings.js';
 import { authenticate, changePassword, userJson } from './auth.js';
 
 const MAX_ADMIN_JSON_BYTES = 256 * 1024;
@@ -63,6 +64,15 @@ const ADMIN_ROUTES = [
         run: async ({ request, env, ctx, match, cors }) => request.method === 'GET'
             ? adminGetOrder(env, Number(match[1]), cors)
             : adminUpdateOrder(env, ctx, Number(match[1]), await readJsonBody(request, MAX_ADMIN_JSON_BYTES), cors),
+    },
+    { re: /^\/admin\/payment-methods$/, methods: ['GET'], run: ({ env, cors }) => adminGetPaymentMethods(env, cors) },
+    {
+        re: /^\/admin\/payment-methods\/(mercadopago|bacs)$/, methods: ['PUT', 'DELETE'],
+        run: async ({ request, env, match, cors }) => {
+            if (request.method === 'DELETE') return adminDeletePaymentMethod(env, match[1], cors);
+            const body = await readJsonBody(request, 8192);
+            return match[1] === 'mercadopago' ? adminSaveMercadoPago(env, body, cors) : adminSaveBacs(env, body, cors);
+        },
     },
     {
         re: /^\/admin\/orders\/(\d+)\/(?:personalizations|files\/([0-9a-f-]{36}))$/, methods: ['GET'],
@@ -100,8 +110,8 @@ export default {
 
         try {
             if (zone === 'img') return await handleImage(request, env, url);
-            if (zone === 'mp') return await handleMercadoPagoWebhook(request, env, url, ctx);
             if (!env.DB) throw new HttpError('El Worker no tiene la base de datos configurada (DB)', 500);
+            if (zone === 'mp') return await handleMercadoPagoWebhook(request, env, url, ctx);
             if (zone === 'admin') return await handleAdmin(request, env, url, ctx, cors);
             if (zone === 'store') {
                 if (originRejected(request, env)) throw new HttpError('Origen no permitido', 403);

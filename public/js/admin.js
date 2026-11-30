@@ -260,6 +260,28 @@ function demoApply(product, body) {
     return product;
 }
 
+function demoPayments(method, path, body) {
+    const store = demoStore;
+    const empty = () => ({ configured: false, enabled: false });
+    store.payments = store.payments || { mercadopago: empty(), bacs: empty() };
+    const key = path.split('/')[1];
+    if (key && method === 'DELETE') store.payments[key] = empty();
+    if (key === 'bacs' && method === 'PUT') store.payments.bacs = { ...body, configured: true, text: bacsPreviewText(body) };
+    if (key === 'mercadopago' && method === 'PUT') {
+        const prev = store.payments.mercadopago;
+        const token = body.access_token || '';
+        if (!token && !prev.configured) throw new ApiError('Pegá el Access Token de Mercado Pago.', 400);
+        store.payments.mercadopago = {
+            configured: true,
+            enabled: body.enabled !== false,
+            token_hint: token ? token.slice(-4) : prev.token_hint,
+            token_error: false,
+            account: { nickname: 'TIENDA_PRUEBA', email: '', test: true }
+        };
+    }
+    return structuredClone(store.payments);
+}
+
 async function demoApi(method, path, { params, body }) {
     await new Promise(r => setTimeout(r, 250));
     if (!demoStore) demoInit();
@@ -267,6 +289,7 @@ async function demoApi(method, path, { params, body }) {
     const one = data => ({ data, total: 0, totalPages: 0 });
 
     if (path === 'me') return one({ id: 1, name: 'Tienda de prueba', roles: ['shop_manager'] });
+    if (path === 'payment-methods' || path.startsWith('payment-methods/')) return one(demoPayments(method, path, body));
     if (path === 'products/categories') return one(store.categories);
     if (path === 'media') return one({ id: store.nextId++, source_url: URL.createObjectURL(body) });
     if (/^orders\/\d+\/personalizations$/.test(path)) return one({ items: [] });
@@ -361,7 +384,7 @@ function showLogin(message) {
 }
 
 // Vistas del panel y la pestaña a la que pertenece cada una.
-const VIEW_TABS = { catalog: 'catalog', editor: 'catalog', orders: 'orders', order: 'orders' };
+const VIEW_TABS = { catalog: 'catalog', editor: 'catalog', orders: 'orders', order: 'orders', payments: 'payments' };
 
 function showView(name) {
     $('view-login').hidden = true;
@@ -1384,9 +1407,193 @@ async function saveOrderStatus(order) {
     }
 }
 
+// ==========================================
+// METODOS DE COBRO
+// ==========================================
+// Mercado Pago (alcanza con el Access Token) y los datos de la cuenta para
+// transferencias. El Worker valida todo y nunca devuelve el token, solo sus
+// ultimos 4 caracteres (ver worker/settings.js).
+
+const ACCOUNT_TYPE_LABELS = { caja_ahorro: 'Caja de ahorro', cuenta_corriente: 'Cuenta corriente' };
+const CURRENCY_LABELS = { UYU: 'pesos', USD: 'dólares' };
+const PAYMENT_BADGES = {
+    active: ['Activo', 'bg-primary-100 text-primary-800'],
+    paused: ['Pausado', 'bg-accent/25 text-black'],
+    none: ['Sin configurar', 'bg-neutral-200 text-neutral-700'],
+    broken: ['Hay que volver a cargarlo', 'bg-red-100 text-red-700']
+};
+let paymentMethods = null;
+
+function listEs(items) {
+    return items.length > 1 ? `${items.slice(0, -1).join(', ')} y ${items[items.length - 1]}` : items[0];
+}
+
+function setPaymentBadge(id, kind) {
+    const [text, cls] = PAYMENT_BADGES[kind];
+    $(id).className = `badge ${cls}`;
+    $(id).textContent = text;
+}
+
+function showFormError(id, message) {
+    $(id).hidden = !message;
+    $(id).textContent = message || '';
+}
+
+// Mismo formato que bacsText() en worker/settings.js.
+function bacsPreviewText(b) {
+    return [
+        `Banco: ${b.bank || '…'}`,
+        `Titular: ${b.holder || '…'}`,
+        `${ACCOUNT_TYPE_LABELS[b.account_type] || 'Cuenta'} en ${CURRENCY_LABELS[b.currency] || 'pesos'}: ${b.number || '…'}`,
+        b.branch ? `Sucursal: ${b.branch}` : '',
+        b.notes || ''
+    ].filter(Boolean).join('\n');
+}
+
+function bacsFormData() {
+    const bank = $('bacs-bank').value === '__other' ? $('bacs-bank-other').value.trim() : $('bacs-bank').value;
+    return {
+        enabled: $('bacs-enabled').checked,
+        bank,
+        holder: $('bacs-holder').value.trim(),
+        account_type: $('bacs-type').value,
+        currency: $('bacs-currency').value,
+        number: $('bacs-number').value.trim(),
+        branch: $('bacs-branch').value.trim(),
+        notes: $('bacs-notes').value.trim()
+    };
+}
+
+function updateBacsPreview() {
+    $('bacs-bank-other').hidden = $('bacs-bank').value !== '__other';
+    $('bacs-preview').textContent = bacsPreviewText(bacsFormData());
+}
+
+function renderMercadoPago(mp) {
+    const saved = mp.configured && !mp.token_error;
+    setPaymentBadge('mp-status', !mp.configured ? 'none' : mp.token_error ? 'broken' : mp.enabled ? 'active' : 'paused');
+    const account = mp.configured && mp.account;
+    $('mp-account').hidden = !account;
+    if (account) {
+        const who = [account.nickname, account.email ? `(${account.email})` : ''].filter(Boolean).join(' ');
+        $('mp-account').textContent = `Cuenta conectada: ${who || 'sin nombre'}.${account.test ? ' Es una cuenta de PRUEBA: los cobros no son reales.' : ''}`;
+    }
+    $('mp-token').value = '';
+    $('mp-token').placeholder = saved ? `Guardado (termina en ${mp.token_hint}). Dejalo vacío para no cambiarlo.` : 'APP_USR-…';
+    $('mp-token-label').textContent = saved ? 'Access Token de producción' : 'Access Token de producción *';
+    $('mp-enabled').checked = mp.configured ? mp.enabled : true;
+    $('mp-remove').hidden = !mp.configured;
+    showFormError('mp-error', mp.token_error ? 'No se puede leer el Access Token guardado: pegalo de nuevo y guardá.' : '');
+}
+
+function renderBacs(b) {
+    setPaymentBadge('bacs-status', !b.configured ? 'none' : b.enabled ? 'active' : 'paused');
+    const known = b.configured && [...$('bacs-bank').options].some(o => o.value === b.bank && o.value !== '__other');
+    $('bacs-bank').value = !b.configured ? '' : known ? b.bank : '__other';
+    $('bacs-bank-other').value = b.configured && !known ? b.bank : '';
+    $('bacs-holder').value = b.holder || '';
+    $('bacs-type').value = b.account_type || '';
+    $('bacs-currency').value = b.currency || 'UYU';
+    $('bacs-number').value = b.number || '';
+    $('bacs-branch').value = b.branch || '';
+    $('bacs-notes').value = b.notes || '';
+    $('bacs-enabled').checked = b.configured ? b.enabled : true;
+    $('bacs-remove').hidden = !b.configured;
+    showFormError('bacs-error', '');
+    updateBacsPreview();
+}
+
+async function loadPayments() {
+    $('payments-loading').hidden = false;
+    $('payments-loading').textContent = 'Cargando…';
+    $('payments-content').hidden = true;
+    try {
+        const { data } = await api('GET', 'payment-methods');
+        paymentMethods = data;
+        renderMercadoPago(data.mercadopago);
+        renderBacs(data.bacs);
+        $('payments-loading').hidden = true;
+        $('payments-content').hidden = false;
+    } catch (err) {
+        if (err.status === 401 || err.code === 'lupa_password_change_required') handleError(err);
+        else $('payments-loading').textContent = err.message;
+    }
+}
+
+// body null = quitar el metodo. Solo se vuelve a dibujar el formulario que se
+// guardo, para no perder lo que se este escribiendo en el otro.
+async function savePaymentMethod(key, body, button, busyLabel) {
+    const errorId = key === 'mercadopago' ? 'mp-error' : 'bacs-error';
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = busyLabel;
+    showFormError(errorId, '');
+    try {
+        const { data } = await api(body ? 'PUT' : 'DELETE', `payment-methods/${key}`, body ? { body } : {});
+        paymentMethods = data;
+        if (key === 'mercadopago') renderMercadoPago(data.mercadopago);
+        else renderBacs(data.bacs);
+        return true;
+    } catch (err) {
+        if (err.status === 401 || err.code === 'lupa_password_change_required') handleError(err);
+        else showFormError(errorId, err.message);
+        return false;
+    } finally {
+        button.disabled = false;
+        button.textContent = label;
+    }
+}
+
+async function onMpSubmit(e) {
+    e.preventDefault();
+    const token = $('mp-token').value.replace(/\s+/g, '');
+    const mp = paymentMethods.mercadopago;
+    if (!token && (!mp.configured || mp.token_error)) {
+        showFormError('mp-error', 'Pegá el Access Token de Mercado Pago.');
+        return;
+    }
+    if (token && !/^(APP_USR|TEST)-/.test(token)) {
+        showFormError('mp-error', 'Eso no parece un Access Token: empieza con APP_USR-. Fijate de copiar el «Access Token» y no la «Public Key».');
+        return;
+    }
+    const enabled = $('mp-enabled').checked;
+    const body = token ? { enabled, access_token: token } : { enabled };
+    if (await savePaymentMethod('mercadopago', body, $('mp-save'), token ? 'Comprobando con Mercado Pago…' : 'Guardando…')) {
+        toast(token ? 'Listo: Mercado Pago quedó conectado.' : enabled ? 'Mercado Pago está activo en la tienda.' : 'Mercado Pago quedó pausado: no aparece en el checkout.');
+    }
+}
+
+async function onMpRemove() {
+    const ok = await confirmDialog('¿Quitar Mercado Pago?',
+        'Se borra el Access Token y los clientes ya no van a poder pagar con Mercado Pago. Los pedidos que estén esperando el pago ya no se van a marcar como pagados solos.', 'Quitar');
+    if (ok && await savePaymentMethod('mercadopago', null, $('mp-remove'), 'Quitando…')) toast('Mercado Pago ya no aparece en la tienda.');
+}
+
+async function onBacsSubmit(e) {
+    e.preventDefault();
+    const data = bacsFormData();
+    const missing = [];
+    if (!data.bank) missing.push('el banco');
+    if (!data.holder) missing.push('el titular');
+    if (!data.account_type) missing.push('el tipo de cuenta');
+    if (!data.number) missing.push('el número de cuenta');
+    if (missing.length) {
+        showFormError('bacs-error', `${missing.length > 1 ? 'Faltan' : 'Falta'} ${listEs(missing)}.`);
+        return;
+    }
+    if (await savePaymentMethod('bacs', data, $('bacs-save'), 'Guardando…')) {
+        toast(data.enabled ? 'Listo: la transferencia bancaria ya aparece en la tienda.' : 'Datos guardados. La transferencia está pausada: no aparece en el checkout.');
+    }
+}
+
+async function onBacsRemove() {
+    const ok = await confirmDialog('¿Quitar la transferencia?', 'Se borran los datos de la cuenta y los clientes ya no van a ver la opción de pagar por transferencia.', 'Quitar');
+    if (ok && await savePaymentMethod('bacs', null, $('bacs-remove'), 'Quitando…')) toast('La transferencia ya no aparece en la tienda.');
+}
+
 async function openTab(tab) {
     const onEditor = !$('view-editor').hidden;
-    if (tab === 'orders' && onEditor && state.dirty) {
+    if (tab !== 'catalog' && onEditor && state.dirty) {
         const discard = await confirmDialog('¿Descartar cambios?', 'Los cambios del producto que no guardaste se van a perder.', 'Descartar');
         if (!discard) return;
         state.dirty = false;
@@ -1394,6 +1601,11 @@ async function openTab(tab) {
     }
     if (tab === 'catalog') {
         if ($('view-editor').hidden) showView('catalog');
+        return;
+    }
+    if (tab === 'payments') {
+        showView('payments');
+        loadPayments();
         return;
     }
     showView('orders');
@@ -1414,6 +1626,12 @@ function bindEvents() {
     });
 
     $('new-product-btn').addEventListener('click', () => openEditor(null));
+
+    $('mp-form').addEventListener('submit', onMpSubmit);
+    $('mp-remove').addEventListener('click', onMpRemove);
+    $('bacs-form').addEventListener('submit', onBacsSubmit);
+    $('bacs-remove').addEventListener('click', onBacsRemove);
+    ['input', 'change'].forEach(type => $('bacs-form').addEventListener(type, updateBacsPreview));
 
     document.querySelectorAll('[data-tab]').forEach(tab => {
         tab.addEventListener('click', () => openTab(tab.dataset.tab));

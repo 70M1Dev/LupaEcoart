@@ -39,21 +39,19 @@ Se cargan encriptados en Cloudflare: no van en el repo ni en el chat.
 
 ```bash
 npx wrangler secret put ALLOWED_ORIGINS     # https://lupaecoart.site,https://70m1dev.github.io
-npx wrangler secret put MP_ACCESS_TOKEN     # ver Paso 5
-npx wrangler secret put BACS_INSTRUCTIONS   # datos de la cuenta para transferir (ver abajo)
 npx wrangler secret put CALLMEBOT_PHONE     # ver Paso 6
 npx wrangler secret put CALLMEBOT_APIKEY
+# Clave para encriptar el token de Mercado Pago en D1 (32 bytes al azar, nadie la tiene que saber):
+node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64'))" | npx wrangler secret put SETTINGS_KEY
 ```
 
-`BACS_INSTRUCTIONS` es el texto que ve el cliente al elegir transferencia, por
-ejemplo banco, tipo y número de cuenta, titular y "mandá el comprobante por
-WhatsApp". Para cortar líneas, escribirlo en un archivo y cargarlo con
-`npx wrangler secret put BACS_INSTRUCTIONS < datos-cuenta.txt` (y borrar el archivo).
+Mercado Pago y la transferencia bancaria **no** van por secrets: los carga la
+dueña en el panel, pestaña **Métodos de cobro** (ver Paso 5). Cada uno aparece
+en el checkout solo si está cargado y activo; "Coordinar por WhatsApp" está
+siempre. El orden se cambia en `PAYMENT_METHODS` (`wrangler.toml`).
 
-Cada método de pago aparece en el checkout solo si está configurado:
-Mercado Pago con `MP_ACCESS_TOKEN` y transferencia con `BACS_INSTRUCTIONS`.
-"Coordinar por WhatsApp" está siempre. El orden y cuáles se ofrecen se cambian
-en `PAYMENT_METHODS` (`wrangler.toml`).
+Si se pierde o se cambia `SETTINGS_KEY`, el token guardado deja de poder leerse:
+el panel lo marca como "Hay que volver a cargarlo" y alcanza con pegarlo de nuevo.
 
 Los secrets viejos de WooCommerce (`WC_BASE_URL`, `WC_CONSUMER_KEY`,
 `WC_CONSUMER_SECRET`) ya no se usan y se pueden borrar con `npx wrangler secret delete`.
@@ -85,14 +83,21 @@ vieja deja de andar en todos los dispositivos y vuelve a pedir el cambio.
 
 Entrar a `https://lupaecoart.site/admin` y probar.
 
-## Paso 5 — Mercado Pago (Checkout Pro)
+## Paso 5 — Métodos de cobro (desde el panel)
 
-1. Con la cuenta de Mercado Pago de la tienda, entrar a
-   **mercadopago.com.uy/developers → Tus integraciones → Crear aplicación**
-   (tipo "Pagos online", producto **Checkout Pro**).
-2. En la aplicación → **Credenciales de producción** → copiar el **Access Token**
-   (`APP_USR-…`) y cargarlo con `npx wrangler secret put MP_ACCESS_TOKEN`.
-3. `npx wrangler deploy` no hace falta: los secrets se aplican solos.
+En `https://lupaecoart.site/admin` → **Métodos de cobro**:
+
+- **Mercado Pago (Checkout Pro):** alcanza con el **Access Token de producción**
+  (`APP_USR-…`). Se saca de **mercadopago.com.uy/developers → Tus integraciones**
+  con la cuenta de la tienda (crear una aplicación de pagos online con
+  **Checkout Pro** si no hay) → **Credenciales de producción**. Al guardarlo, el
+  Worker lo comprueba contra la API (`/users/me`: tiene que ser una cuenta de
+  Uruguay), lo guarda encriptado en D1 (tabla `settings`) y nunca lo devuelve
+  al panel. Se puede pausar sin borrarlo; pausado, los pedidos que ya estaban
+  esperando el pago se siguen confirmando.
+- **Transferencia bancaria:** banco, titular, tipo de cuenta, moneda, número de
+  cuenta, sucursal (opcional) y aclaraciones (opcional). El cliente ve ese texto
+  al confirmar el pedido.
 
 No hay que configurar webhooks en el panel de Mercado Pago: cada pedido le dice
 a dónde avisar (`notification_url` = `…workers.dev/mp/webhook`) y a dónde volver

@@ -535,7 +535,7 @@ function showSuccess(result, method, email, totals) {
     let action = '';
     let details = '';
     if (method === 'bacs') {
-        // Los datos de la cuenta los manda el Worker (secret BACS_INSTRUCTIONS).
+        // Los datos de la cuenta los manda el Worker (se cargan en el panel, Métodos de cobro).
         const bank = ((result.payment_result || {}).payment_details || []).find(d => d.key === 'instructions');
         instructions = `Transferí ${total} a esta cuenta y mandanos el comprobante por WhatsApp. Preparamos tu pedido apenas se acredite.`;
         if (bank && bank.value) {

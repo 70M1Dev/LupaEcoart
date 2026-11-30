@@ -174,14 +174,15 @@ El carrito funciona con `localStorage`. Al confirmar, `src/scripts/checkout.js`
 arma el pedido a través del Worker (`/store/…`), que calcula precios, stock y
 cupón y crea el pedido en D1. El envío siempre se coordina con el cliente.
 
-Métodos de pago (`PAYMENT_METHODS` en `wrangler.toml`; cada uno aparece solo si
-está configurado):
+Métodos de pago (`PAYMENT_METHODS` en `wrangler.toml`). Mercado Pago y la
+transferencia los carga la dueña en el panel (**Métodos de cobro**) y aparecen
+solo si están cargados y activos:
 
-- **Mercado Pago** (Checkout Pro, secret `MP_ACCESS_TOKEN`): el cliente paga en
+- **Mercado Pago** (Checkout Pro, Access Token encriptado en D1): el cliente paga en
   Mercado Pago y vuelve a `/pago`. El pedido pasa a *Procesando* cuando llega el
   aviso del pago aprobado a `/mp/webhook`. Si nunca paga, a las 3 horas se
   cancela solo y el stock vuelve (cron del Worker).
-- **Transferencia bancaria** (secret `BACS_INSTRUCTIONS`): al confirmar se le
+- **Transferencia bancaria** (datos de la cuenta cargados en el panel): al confirmar se le
   muestran los datos de la cuenta; el pedido queda *En espera*.
 - **Coordinar por WhatsApp** (`cod`): el pedido pasa a *Procesando*.
 

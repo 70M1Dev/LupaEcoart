@@ -99,9 +99,10 @@ import '../styles/admin.css';
         </header>
 
         <nav class="bg-white border-b border-neutral-200" aria-label="Secciones del panel">
-            <div class="max-w-6xl mx-auto px-4 flex gap-1" role="tablist">
+            <div class="max-w-6xl mx-auto px-2 sm:px-4 flex gap-1 overflow-x-auto" role="tablist">
                 <button type="button" class="tab-btn" role="tab" data-tab="catalog" aria-selected="true">Catálogo</button>
                 <button type="button" class="tab-btn" role="tab" data-tab="orders" aria-selected="false">Pedidos</button>
+                <button type="button" class="tab-btn" role="tab" data-tab="payments" aria-selected="false">Métodos de cobro</button>
             </div>
         </nav>
 
@@ -169,6 +170,137 @@ import '../styles/admin.css';
         <section id="view-order" class="max-w-3xl mx-auto px-4 py-6" hidden>
             <button id="order-back" type="button" class="text-sm font-medium text-primary-700 hover:underline mb-3">← Volver a pedidos</button>
             <div id="order-detail"></div>
+        </section>
+
+        <!-- ---------- METODOS DE COBRO ---------- -->
+        <section id="view-payments" class="max-w-3xl mx-auto px-4 py-6" hidden>
+            <h1 class="text-2xl font-semibold mb-1">Métodos de cobro</h1>
+            <p class="text-sm text-neutral-600 mb-5">Cómo te pueden pagar en la tienda. «Coordinar por WhatsApp» está siempre disponible.</p>
+
+            <p id="payments-loading" class="text-sm text-neutral-500" aria-live="polite">Cargando…</p>
+
+            <div id="payments-content" class="space-y-6" hidden>
+                <!-- Mercado Pago -->
+                <form id="mp-form" class="card p-5 space-y-4" novalidate>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h2 class="text-lg font-semibold mr-auto">Mercado Pago</h2>
+                        <span id="mp-status" class="badge"></span>
+                    </div>
+                    <p class="text-sm text-neutral-600">El cliente paga con tarjeta de crédito, débito o dinero en cuenta y la plata te llega a tu cuenta de Mercado Pago. Cuando el pago se aprueba, el pedido se marca como pagado solo.</p>
+                    <p id="mp-account" class="text-sm bg-primary-50 rounded-xl px-3 py-2" hidden></p>
+
+                    <div>
+                        <label for="mp-token" id="mp-token-label" class="label">Access Token de producción *</label>
+                        <input id="mp-token" type="password" class="input font-mono" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="APP_USR-…">
+                        <p class="hint">Es el único dato que hace falta. Empieza con APP_USR- y se guarda encriptado: después de guardarlo no se vuelve a mostrar.</p>
+                    </div>
+
+                    <details class="text-sm text-neutral-700">
+                        <summary class="cursor-pointer font-medium text-primary-800">¿Dónde encuentro el Access Token?</summary>
+                        <ol class="list-decimal pl-5 mt-2 space-y-1">
+                            <li>Entrá a <a href="https://www.mercadopago.com.uy/developers/panel/app" target="_blank" rel="noopener" class="underline">mercadopago.com.uy/developers</a> con la cuenta de Mercado Pago donde querés recibir la plata.</li>
+                            <li>Si todavía no tenés una aplicación, creá una para <strong>pagos online</strong> con el producto <strong>Checkout Pro</strong>.</li>
+                            <li>Dentro de la aplicación abrí <strong>Credenciales de producción</strong>. Si te pide activarlas, poné el rubro de la tienda y la web <em>lupaecoart.site</em>.</li>
+                            <li>Copiá el <strong>Access Token</strong> con el botón de copiar y pegalo acá. No lo mandes por WhatsApp ni por mail: con él se puede operar tu cuenta.</li>
+                        </ol>
+                    </details>
+
+                    <label class="flex items-start gap-3">
+                        <input id="mp-enabled" type="checkbox" class="mt-1 h-4 w-4 accent-primary-700" checked>
+                        <span><span class="font-medium">Ofrecer Mercado Pago en la tienda</span><br>
+                            <span class="text-sm text-neutral-500">Si lo destildás deja de aparecer en el checkout, pero el token queda guardado.</span></span>
+                    </label>
+
+                    <p id="mp-error" class="text-sm text-red-700 bg-red-50 rounded-xl px-3 py-2" role="alert" hidden></p>
+                    <div class="flex flex-wrap items-center gap-3">
+                        <button id="mp-save" type="submit" class="btn-primary">Guardar Mercado Pago</button>
+                        <button id="mp-remove" type="button" class="btn-danger" hidden>Quitar Mercado Pago</button>
+                    </div>
+                </form>
+
+                <!-- Transferencia bancaria -->
+                <form id="bacs-form" class="card p-5 space-y-4" novalidate>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h2 class="text-lg font-semibold mr-auto">Transferencia bancaria</h2>
+                        <span id="bacs-status" class="badge"></span>
+                    </div>
+                    <p class="text-sm text-neutral-600">Al confirmar el pedido, el cliente ve estos datos para transferirte y te manda el comprobante por WhatsApp. El pedido queda «En espera» hasta que lo pases a «Procesando».</p>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label for="bacs-bank" class="label">Banco *</label>
+                            <select id="bacs-bank" class="input">
+                                <option value="">Elegí el banco…</option>
+                                <option value="BROU">BROU (Banco República)</option>
+                                <option value="Itaú">Itaú</option>
+                                <option value="Santander">Santander</option>
+                                <option value="Scotiabank">Scotiabank</option>
+                                <option value="BBVA">BBVA</option>
+                                <option value="HSBC">HSBC</option>
+                                <option value="Heritage">Heritage</option>
+                                <option value="Bandes">Bandes</option>
+                                <option value="BHU">BHU (Banco Hipotecario)</option>
+                                <option value="Citibank">Citibank</option>
+                                <option value="Prex">Prex</option>
+                                <option value="Mi Dinero">Mi Dinero</option>
+                                <option value="__other">Otro…</option>
+                            </select>
+                            <input id="bacs-bank-other" class="input mt-2" placeholder="Nombre del banco" aria-label="Nombre del banco" maxlength="60" hidden>
+                        </div>
+                        <div>
+                            <label for="bacs-holder" class="label">Titular de la cuenta *</label>
+                            <input id="bacs-holder" class="input" autocomplete="off" maxlength="80" placeholder="Nombre como figura en el banco">
+                        </div>
+                        <div>
+                            <label for="bacs-type" class="label">Tipo de cuenta *</label>
+                            <select id="bacs-type" class="input">
+                                <option value="">Elegí…</option>
+                                <option value="caja_ahorro">Caja de ahorro</option>
+                                <option value="cuenta_corriente">Cuenta corriente</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="bacs-currency" class="label">Moneda *</label>
+                            <select id="bacs-currency" class="input">
+                                <option value="UYU">Pesos uruguayos</option>
+                                <option value="USD">Dólares</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="bacs-number" class="label">Número de cuenta *</label>
+                            <input id="bacs-number" class="input" autocomplete="off" maxlength="40">
+                            <p class="hint">Tal como figura en el banco o la app, con guiones si los tiene.</p>
+                        </div>
+                        <div>
+                            <label for="bacs-branch" class="label">Sucursal</label>
+                            <input id="bacs-branch" class="input" autocomplete="off" maxlength="40">
+                            <p class="hint">Opcional: solo si tu banco la pide para transferir.</p>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label for="bacs-notes" class="label">Aclaraciones para el cliente</label>
+                        <textarea id="bacs-notes" class="input" rows="3" maxlength="500" placeholder="Por ejemplo: poné tu número de pedido en el concepto de la transferencia."></textarea>
+                    </div>
+
+                    <div>
+                        <p class="label">Así lo va a ver el cliente</p>
+                        <p id="bacs-preview" class="whitespace-pre-line bg-primary-50 rounded-2xl px-4 py-3 text-sm text-black"></p>
+                    </div>
+
+                    <label class="flex items-start gap-3">
+                        <input id="bacs-enabled" type="checkbox" class="mt-1 h-4 w-4 accent-primary-700" checked>
+                        <span><span class="font-medium">Ofrecer transferencia bancaria en la tienda</span><br>
+                            <span class="text-sm text-neutral-500">Si lo destildás deja de aparecer en el checkout, pero los datos quedan guardados.</span></span>
+                    </label>
+
+                    <p id="bacs-error" class="text-sm text-red-700 bg-red-50 rounded-xl px-3 py-2" role="alert" hidden></p>
+                    <div class="flex flex-wrap items-center gap-3">
+                        <button id="bacs-save" type="submit" class="btn-primary">Guardar transferencia</button>
+                        <button id="bacs-remove" type="button" class="btn-danger" hidden>Quitar transferencia</button>
+                    </div>
+                </form>
+            </div>
         </section>
 
         <!-- ---------- EDITOR ---------- -->
@@ -289,6 +421,6 @@ import '../styles/admin.css';
     import '../scripts/admin-globals.js';
 
     const el = document.createElement('script');
-    el.src = '/js/admin.js?v=20261130';
+    el.src = '/js/admin.js?v=20261130b';
     document.body.appendChild(el);
 </script>

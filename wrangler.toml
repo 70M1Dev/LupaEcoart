@@ -34,9 +34,9 @@ crons = ["17 * * * *"]
 
 [vars]
 SITE_URL = "https://lupaecoart.site"
-# Metodos de pago en el orden en que se ofrecen. Cada uno se muestra solo si
-# esta configurado: Mercado Pago con MP_ACCESS_TOKEN y transferencia con
-# BACS_INSTRUCTIONS. "cod" es "Coordinar por WhatsApp".
+# Metodos de pago en el orden en que se ofrecen. Mercado Pago y transferencia
+# se muestran solo si la dueña los cargo y activo en el panel (Métodos de
+# cobro, ver worker/settings.js). "cod" es "Coordinar por WhatsApp".
 PAYMENT_METHODS = "woo-mercado-pago-basic,bacs,cod"
 
 # ==========================================
@@ -45,8 +45,8 @@ PAYMENT_METHODS = "woo-mercado-pago-basic,bacs,cod"
 # Se cargan encriptados en Cloudflare con:
 #
 #   npx wrangler secret put ALLOWED_ORIGINS    # https://lupaecoart.site,https://70m1dev.github.io
-#   npx wrangler secret put MP_ACCESS_TOKEN    # Access Token de produccion de Mercado Pago
-#   npx wrangler secret put BACS_INSTRUCTIONS  # datos de la cuenta para transferir (texto)
+#   SETTINGS_KEY: 32 bytes al azar en base64, encripta el token de Mercado Pago en D1:
+#   node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64'))" | npx wrangler secret put SETTINGS_KEY
 #
 # Aviso de pedidos nuevos por WhatsApp (CallMeBot, opcional):
 #   npx wrangler secret put CALLMEBOT_PHONE    # 59894319604
