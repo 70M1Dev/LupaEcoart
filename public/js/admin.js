@@ -83,6 +83,10 @@ function toBase64(text) {
     return btoa(binary);
 }
 
+function fromBase64(base64) {
+    return new TextDecoder().decode(Uint8Array.from(atob(base64), c => c.charCodeAt(0)));
+}
+
 function debounce(fn, ms) {
     let timer;
     return (...args) => {
@@ -133,6 +137,10 @@ const Session = {
         for (const store of sessionStores()) {
             try { store.removeItem(ADMIN_SESSION_KEY); } catch { /* nada */ }
         }
+    },
+    // true si se guardo con "Recordarme".
+    remembered() {
+        try { return Boolean(localStorage.getItem(ADMIN_SESSION_KEY)); } catch { return false; }
     }
 };
 
@@ -154,6 +162,7 @@ function friendlyError(status, data) {
         return 'Usuario o contraseña incorrectos.';
     }
     if (status === 401) return 'Usuario o contraseña incorrectos.';
+    if (code === 'lupa_password_change_required') return 'Antes de seguir tenés que elegir una clave nueva.';
     // 403 del propio Worker: la ruta no existe en la version publicada.
     if (status === 403 && data && /^Endpoint no permitido/.test(data.error || '')) {
         return 'Esta función todavía no está publicada en el servidor de la tienda (falta hacer "wrangler deploy").';
@@ -203,6 +212,10 @@ async function api(method, path, { params = {}, body, headers = {} } = {}) {
 function handleError(err) {
     if (err.status === 401) {
         logout('Tu sesión venció o la clave fue revocada. Ingresá de nuevo.');
+        return;
+    }
+    if (err.code === 'lupa_password_change_required') {
+        showPasswordForm();
         return;
     }
     toast(err.message, 'error');
@@ -339,6 +352,7 @@ function confirmDialog(title, text, okLabel) {
 
 function showLogin(message) {
     $('view-app').hidden = true;
+    $('view-password').hidden = true;
     $('view-login').hidden = false;
     $('login-demo').hidden = !ADMIN_DEMO;
     $('login-error').hidden = !message;
@@ -351,6 +365,7 @@ const VIEW_TABS = { catalog: 'catalog', editor: 'catalog', orders: 'orders', ord
 
 function showView(name) {
     $('view-login').hidden = true;
+    $('view-password').hidden = true;
     $('view-app').hidden = false;
     Object.keys(VIEW_TABS).forEach(view => {
         $(`view-${view}`).hidden = view !== name;
@@ -407,11 +422,84 @@ async function onLoginSubmit(e) {
 }
 
 async function enterApp(me) {
+    if (me.must_change_password) {
+        showPasswordForm();
+        return;
+    }
     state.user = me;
     $('user-name').textContent = decodeEntities(me.name || '');
     showView('catalog');
     await loadCategories();
     loadCatalog();
+}
+
+// ==========================================
+// CLAVE NUEVA
+// ==========================================
+// Los usuarios nuevos (o con la clave reseteada con scripts/crear-usuario.mjs)
+// entran con una clave temporal: el Worker no deja usar el panel hasta que
+// eligen una propia.
+
+const MIN_PASSWORD_LENGTH = 10;
+
+// Usuario o correo con el que se entro (va adentro del token Basic).
+function loginName() {
+    const text = fromBase64(authToken);
+    return text.slice(0, text.indexOf(':'));
+}
+
+function showPasswordForm(message) {
+    $('view-login').hidden = true;
+    $('view-app').hidden = true;
+    $('view-password').hidden = false;
+    $('password-username').value = loginName();
+    $('password-error').hidden = !message;
+    $('password-error').textContent = message || '';
+    $('password-new').value = '';
+    $('password-repeat').value = '';
+    $('password-new').focus();
+}
+
+async function onPasswordSubmit(e) {
+    e.preventDefault();
+    const typed = $('password-new').value;
+    // El Worker no cuenta los espacios (igual que al entrar).
+    const password = typed.replace(/\s+/g, '');
+    if (password.length < MIN_PASSWORD_LENGTH) {
+        showPasswordForm(`La clave nueva tiene que tener al menos ${MIN_PASSWORD_LENGTH} caracteres (sin contar espacios).`);
+        return;
+    }
+    if (typed !== $('password-repeat').value) {
+        showPasswordForm('Las dos claves no coinciden. Escribilas de nuevo.');
+        return;
+    }
+
+    const button = $('password-submit');
+    button.disabled = true;
+    button.textContent = 'Guardando…';
+    let me;
+    try {
+        ({ data: me } = await api('POST', 'me/password', { body: { password } }));
+    } catch (err) {
+        if (err.status === 401) logout('Tu sesión venció. Ingresá de nuevo con la clave temporal.');
+        else showPasswordForm(err.message);
+        return;
+    } finally {
+        button.disabled = false;
+        button.textContent = 'Guardar clave';
+    }
+
+    // Desde aca la clave temporal ya no anda: la sesion sigue con la nueva.
+    authToken = toBase64(`${loginName()}:${password}`);
+    Session.save({ token: authToken, name: me.name }, Session.remembered());
+    $('password-new').value = '';
+    $('password-repeat').value = '';
+    toast('Listo: tu clave nueva quedó guardada.');
+    try {
+        await enterApp(me);
+    } catch (err) {
+        handleError(err);
+    }
 }
 
 function logout(message) {
@@ -1318,6 +1406,8 @@ async function openTab(tab) {
 
 function bindEvents() {
     $('login-form').addEventListener('submit', onLoginSubmit);
+    $('password-form').addEventListener('submit', onPasswordSubmit);
+    $('password-logout').addEventListener('click', () => logout());
     $('logout-btn').addEventListener('click', async () => {
         if (state.dirty && !(await confirmDialog('¿Salir sin guardar?', 'Los cambios que no guardaste se van a perder.', 'Salir'))) return;
         logout();

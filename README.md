@@ -36,7 +36,7 @@ worker/
 ├── auth.js              ← Login del panel
 └── http.js              ← CORS, errores y utilidades
 scripts/
-└── crear-usuario.mjs    ← Crea un usuario del panel (o le cambia la clave)
+└── crear-usuario.mjs    ← Crea un usuario del panel (o le resetea la clave)
 .github/workflows/
 └── deploy.yml           ← Compila el sitio y lo publica en GitHub Pages
 
@@ -96,8 +96,9 @@ import Footer from '../components/Footer.astro';
 
 ## 🧰 Panel de tienda (`/admin`)
 
-`https://lupaecoart.site/admin` — la dueña de la tienda entra con su **usuario**
-y una **clave de 24 letras** (se crean con `scripts/crear-usuario.mjs`) y desde ahí:
+`https://lupaecoart.site/admin` — la dueña de la tienda entra con su **usuario o
+correo** y su **clave** (el usuario se crea con `scripts/crear-usuario.mjs`, con
+una clave temporal que el panel pide cambiar al entrar) y desde ahí:
 
 - ve el catálogo completo (publicados y borradores) con buscador y filtros;
 - cambia el stock en el momento (disponible / agotado / cantidad);

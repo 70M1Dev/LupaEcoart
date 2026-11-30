@@ -70,13 +70,18 @@ Tiene que devolver las 5 categorías en JSON.
 ## Paso 4 — Usuario del panel
 
 ```bash
-node scripts/crear-usuario.mjs <usuario> "<Nombre visible>"
+npx wrangler d1 migrations apply lupaecoart --remote   # si hay migraciones nuevas
+node scripts/crear-usuario.mjs <usuario> "<Nombre visible>" --email <correo>
 ```
 
-Genera una clave al azar de 24 letras, guarda en D1 solo su hash y deja la
-clave en `.secretos/panel-<usuario>.txt` (fuera de git) para pasársela a la
-dueña por un canal privado. Correrlo de nuevo con el mismo usuario le cambia la
-clave (la vieja deja de andar en todos los dispositivos).
+Genera una **clave temporal** (tipo `k7mq-3xpa-hr2d`), guarda en D1 solo su hash
+y la deja en `.secretos/panel-<usuario>.txt` (fuera de git) para pasársela a la
+dueña por un canal privado. Se entra con el usuario o con el correo, y en el
+primer ingreso el panel obliga a elegir una clave propia (mínimo 10
+caracteres); hasta entonces el Worker no deja usar nada más.
+
+Si se olvida la clave, correrlo de nuevo con el mismo usuario la resetea: la
+vieja deja de andar en todos los dispositivos y vuelve a pedir el cambio.
 
 Entrar a `https://lupaecoart.site/admin` y probar.
 

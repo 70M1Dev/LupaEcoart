@@ -2,8 +2,9 @@
 // ==========================================
 // PANEL DE TIENDA — Lupa Ecoart
 // ==========================================
-// Pagina privada: la duena entra con su usuario y la clave de 24 letras del
-// panel (scripts/crear-usuario.mjs). La logica sigue en public/js/admin.js (script clasico);
+// Pagina privada: la duena entra con su usuario (o correo) y su clave. La
+// primera clave es temporal (scripts/crear-usuario.mjs) y el panel pide
+// cambiarla al entrar. La logica sigue en public/js/admin.js (script clasico);
 // admin-globals.js le deja la config en el scope global antes de arrancar.
 import BaseLayout from '../layouts/BaseLayout.astro';
 import '../styles/admin.css';
@@ -30,13 +31,13 @@ import '../styles/admin.css';
 
             <div class="space-y-4">
                 <div>
-                    <label for="login-user" class="label">Usuario</label>
+                    <label for="login-user" class="label">Usuario o correo</label>
                     <input id="login-user" class="input" autocomplete="username" autocapitalize="none" spellcheck="false" required>
                 </div>
                 <div>
                     <label for="login-pass" class="label">Clave</label>
                     <input id="login-pass" type="password" class="input" autocomplete="current-password" required>
-                    <p class="hint">Es la clave de 24 letras que te pasamos al crear tu usuario.</p>
+                    <p class="hint">Si es la primera vez que entrás, usá la clave temporal que te pasamos.</p>
                 </div>
                 <label class="flex items-center gap-2 text-sm text-neutral-700">
                     <input id="login-remember" type="checkbox" class="h-4 w-4 accent-primary-700">
@@ -47,6 +48,38 @@ import '../styles/admin.css';
             <p id="login-error" class="mt-4 text-sm text-red-700 bg-red-50 rounded-xl px-3 py-2" role="alert" hidden></p>
 
             <button id="login-submit" type="submit" class="btn-primary w-full mt-6">Ingresar</button>
+        </form>
+    </main>
+
+    <!-- ================= CLAVE NUEVA ================= -->
+    <!-- Despues de entrar con una clave temporal: no deja usar el panel hasta cambiarla. -->
+    <main id="view-password" class="min-h-screen flex items-center justify-center px-4 py-10 bg-primary-50" hidden>
+        <form id="password-form" class="w-full max-w-sm card p-8 shadow-xl" novalidate>
+            <div class="flex flex-col items-center text-center mb-6">
+                <img src="/assets/logo.svg" alt="" class="h-14 w-14 mb-3">
+                <h1 class="text-2xl font-light">Elegí tu <span class="font-semibold">clave</span></h1>
+                <p class="mt-2 text-sm text-neutral-500">Entraste con una clave temporal. Antes de seguir, elegí una clave nueva que sepas solo vos.</p>
+            </div>
+
+            <!-- Para que el gestor de claves del navegador la guarde con el usuario correcto. -->
+            <input id="password-username" type="text" autocomplete="username" class="hidden" tabindex="-1" aria-hidden="true" readonly>
+
+            <div class="space-y-4">
+                <div>
+                    <label for="password-new" class="label">Clave nueva</label>
+                    <input id="password-new" type="password" class="input" autocomplete="new-password" required>
+                    <p class="hint">Al menos 10 caracteres. Puede ser una frase.</p>
+                </div>
+                <div>
+                    <label for="password-repeat" class="label">Repetí la clave nueva</label>
+                    <input id="password-repeat" type="password" class="input" autocomplete="new-password" required>
+                </div>
+            </div>
+
+            <p id="password-error" class="mt-4 text-sm text-red-700 bg-red-50 rounded-xl px-3 py-2" role="alert" hidden></p>
+
+            <button id="password-submit" type="submit" class="btn-primary w-full mt-6">Guardar clave</button>
+            <button id="password-logout" type="button" class="w-full mt-3 py-2 text-sm text-neutral-600 hover:text-black hover:underline">Salir</button>
         </form>
     </main>
 
@@ -256,6 +289,6 @@ import '../styles/admin.css';
     import '../scripts/admin-globals.js';
 
     const el = document.createElement('script');
-    el.src = '/js/admin.js?v=20261127';
+    el.src = '/js/admin.js?v=20261130';
     document.body.appendChild(el);
 </script>

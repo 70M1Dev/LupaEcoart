@@ -28,12 +28,18 @@ import { handleStore } from './store.js';
 import { adminPersonalizations, handleCustomUpload } from './personalizations.js';
 import { adminGetOrder, adminListOrders, adminUpdateOrder, getOrderRow, releaseAbandonedOrders } from './orders.js';
 import { handleMercadoPagoWebhook } from './mercadopago.js';
-import { authenticate, userJson } from './auth.js';
+import { authenticate, changePassword, userJson } from './auth.js';
 
 const MAX_ADMIN_JSON_BYTES = 256 * 1024;
 
+// withTemporaryPassword: rutas que se pueden usar antes de cambiar la clave temporal.
 const ADMIN_ROUTES = [
-    { re: /^\/admin\/me$/, methods: ['GET'], run: ({ user, cors }) => json(userJson(user), 200, { 'Cache-Control': 'no-store', ...cors }) },
+    { re: /^\/admin\/me$/, methods: ['GET'], withTemporaryPassword: true, run: ({ user, cors }) => json(userJson(user), 200, { 'Cache-Control': 'no-store', ...cors }) },
+    {
+        re: /^\/admin\/me\/password$/, methods: ['POST'], withTemporaryPassword: true,
+        run: async ({ request, env, user, cors }) =>
+            json(userJson(await changePassword(env, user, await readJsonBody(request, 4096))), 200, { 'Cache-Control': 'no-store', ...cors }),
+    },
     { re: /^\/admin\/products\/categories$/, methods: ['GET'], run: ({ env, cors }) => adminCategories(env, cors) },
     {
         re: /^\/admin\/products$/, methods: ['GET', 'POST'],
@@ -76,6 +82,9 @@ async function handleAdmin(request, env, url, ctx, cors) {
 
     const user = await authenticate(request, env);
     if (!user) throw new HttpError('Usuario o contraseña incorrectos.', 401, 'incorrect_password');
+    if (user.must_change_password && !found.route.withTemporaryPassword) {
+        throw new HttpError('Antes de seguir tenés que elegir una clave nueva.', 403, 'lupa_password_change_required');
+    }
 
     return found.route.run({ request, env, url, ctx, cors, user, match: found.match });
 }
