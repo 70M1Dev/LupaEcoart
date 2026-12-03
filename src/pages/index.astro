@@ -19,6 +19,13 @@ import Footer from '../components/Footer.astro';
         <div class="absolute -bottom-40 -right-20 w-[28rem] h-[28rem] rounded-full bg-teal/70 blur-3xl"></div>
         <div class="absolute inset-0 opacity-[0.07]" style="background-image: radial-gradient(#fff 1px, transparent 1px); background-size: 22px 22px;"></div>
 
+        <!-- Logo secundario (Creaciones Buena Energía): chico, transparente y con el borde
+             difuminado para que no compita con el logo principal. En desktop va debajo del navbar fijo. -->
+        <img src="/assets/logo-buena-energia.jpg"
+             alt="Creaciones Buena Energía"
+             width="240" height="240"
+             class="logo-secundario absolute top-4 left-4 md:top-20 md:left-6 w-16 h-16 md:w-28 md:h-28 rounded-full z-10 pointer-events-none select-none">
+
         <!-- Botón hamburguesa (solo mobile) -->
         <MenuToggle class="md:hidden absolute top-4 right-4 bg-white/15 hover:bg-white/25 backdrop-blur-xs text-white p-2 rounded-full transition z-50" />
 
@@ -171,6 +178,15 @@ import Footer from '../components/Footer.astro';
 
     <Drawer categories subtitle="Navegá por la tienda" />
 </BaseLayout>
+
+<style>
+    .logo-secundario {
+        opacity: 0.75;
+        /* Solo el borde se desvanece un poco en el fondo verde en vez de cortar seco */
+        -webkit-mask-image: radial-gradient(circle, #000 62%, transparent 71%);
+        mask-image: radial-gradient(circle, #000 62%, transparent 71%);
+    }
+</style>
 
 <script>
     import '../scripts/cart.js';
